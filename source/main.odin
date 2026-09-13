@@ -22,6 +22,7 @@ main :: proc(){
     workout := make_workout()
     defer destroy_workout(workout)
     
+    b_finished_workout: bool
     b_running = true
     for b_running && !rl.WindowShouldClose() {
         tick_timers(timer_manager, rl.GetFrameTime())
@@ -45,7 +46,14 @@ main :: proc(){
         }
         
         if workout.b_started {
-            process_workout(workout)
+            b_finished_workout = !process_workout(workout)
+        }
+        
+        if b_finished_workout {
+            rl.DrawText("Workout finished, press any key to exit...", 60, 60, 20, rl.WHITE)
+            if rl.GetKeyPressed() != .KEY_NULL {
+                b_running = false
+            }
         }
         
         free_all(context.temp_allocator)

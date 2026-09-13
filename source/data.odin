@@ -71,45 +71,57 @@ begin_workout :: proc(workout: ^Workout) -> bool {
     return false
 }
 
-process_workout :: proc(workout: ^Workout) {
+process_workout :: proc(workout: ^Workout) -> bool {
+    b_success: bool
     if workout.current_exercise.b_active == false {
-        begin_new_exercise(workout)
+        b_success = begin_new_exercise(workout)
     } else {
-        process_exercise(&workout.current_exercise)
+        b_success = process_exercise(&workout.current_exercise)
     }
+    return b_success
 }
 
-begin_new_exercise :: proc(workout: ^Workout) {
-    workout.current_exercise = queue.pop_back(&workout.exercises)
-    workout.current_exercise.b_active = true
+begin_new_exercise :: proc(workout: ^Workout) -> bool {
+    b_success: bool
+    if queue.len(workout.exercises) > 0 {
+        workout.current_exercise = queue.pop_back(&workout.exercises)
+        workout.current_exercise.b_active = true
 
-    process_exercise(&workout.current_exercise)
+        b_success = process_exercise(&workout.current_exercise)
+    }
+    return b_success
 }
 
-process_exercise :: proc(exercise: ^Exercise) {
+process_exercise :: proc(exercise: ^Exercise) -> bool {
+    b_success: bool
     if exercise.current_rep.b_active == false {
-        begin_new_rep(exercise)
+        b_success = begin_new_rep(exercise)
     } else {
-        process_rep(&exercise.current_rep)
+        b_success = process_rep(&exercise.current_rep)
     }
 
     rl.DrawText(strings.clone_to_cstring(exercise.description), 20, 150, 36, rl.WHITE)
+    return b_success
 }
 
-begin_new_rep :: proc(exercise: ^Exercise) {
-    exercise.current_rep = queue.pop_back(&exercise.reps)
-    exercise.current_rep.b_active = true
+begin_new_rep :: proc(exercise: ^Exercise) -> bool {
+    b_success: bool
+    if queue.len(exercise.reps) > 0 {
+        exercise.current_rep = queue.pop_back(&exercise.reps)
+        exercise.current_rep.b_active = true
 
-    if exercise.current_rep.type == RepType.Hold {
-        rep_timer_start = rl.GetTime()
+        if exercise.current_rep.type == RepType.Hold {
+            rep_timer_start = rl.GetTime()
+        }
+
+        b_success = process_rep(&exercise.current_rep)
     }
-
-    process_rep(&exercise.current_rep)
+    return b_success
 }
 
-process_rep :: proc(rep: ^Rep) {
+process_rep :: proc(rep: ^Rep) -> bool {
     if rep == nil {
-        return
+        return false
     }
 
     rl.DrawText(strings.clone_to_cstring(rep.description), 20, 200, 36, rl.WHITE)
@@ -122,6 +134,7 @@ process_rep :: proc(rep: ^Rep) {
 
         if rep.magnitude_elapsed >= rep.magnitude {
             rep.b_active = false
+            return false
         }
     case RepType.Count:
         rl.DrawText(fmt.ctprintf("Reps: %d", rep.magnitude),
@@ -129,10 +142,13 @@ process_rep :: proc(rep: ^Rep) {
 
         if rl.IsKeyPressed(.SPACE) {
             rep.b_active = false
+            return false
         }
     case RepType.None:
-        return
+        return false
     }
+    
+    return true
 }
 
 temp_construct_workout :: proc(workout: ^Workout) {
