@@ -1,19 +1,16 @@
-### Windows
-# Windows thumbnail cache files
+# Windows
 Thumbs.db
-
-# Folder config file
 [Dd]esktop.ini
-
-# Recycle Bin used on file shares
 $RECYCLE.BIN/
-
-# Windows shortcuts
 *.lnk
 
 # Rider
 .idea
 
+# Build output (docs/ is committed on purpose: GitHub Pages serves it)
 *.exe
 *.pdb
 *.rdi
+
+# Reference video, too big and not ours to publish
+/sources/

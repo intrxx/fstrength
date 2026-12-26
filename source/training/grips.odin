@@ -1,0 +1,78 @@
+package training
+
+// The hold styles a session can rotate through.
+Style :: enum {
+	Half_Crimp,
+	Full_Crimp,
+	Open_Hand,
+	Three_Finger_Drag,
+	Front_Two,
+	Middle_Two,
+	Back_Two,
+	Pinch,
+	Sloper,
+}
+
+Grip :: struct {
+	style:   Style,
+	// Edge depth in millimetres (block width for a pinch). 0 means "not measured".
+	edge_mm: int,
+	// The most you can hold on this grip. 0 means "unknown, go by feel".
+	max_kg:  int,
+	enabled: bool,
+}
+
+EDGE_MM_MAX :: 120
+MAX_KG_MAX  :: 250
+MAX_GRIPS   :: 12
+
+@(rodata)
+style_names := [Style]string {
+	.Half_Crimp        = "Half crimp",
+	.Full_Crimp        = "Full crimp",
+	.Open_Hand         = "Open hand",
+	.Three_Finger_Drag = "Three-finger drag",
+	.Front_Two         = "Front two",
+	.Middle_Two        = "Middle two",
+	.Back_Two          = "Back two",
+	.Pinch             = "Pinch",
+	.Sloper            = "Sloper",
+}
+
+Finger :: enum {
+	Index,
+	Middle,
+	Ring,
+	Little,
+}
+
+Fingers :: bit_set[Finger]
+
+@(rodata)
+style_fingers := [Style]Fingers {
+	.Half_Crimp        = {.Index, .Middle, .Ring, .Little},
+	.Full_Crimp        = {.Index, .Middle, .Ring, .Little},
+	.Open_Hand         = {.Index, .Middle, .Ring, .Little},
+	.Three_Finger_Drag = {.Index, .Middle, .Ring},
+	.Front_Two         = {.Index, .Middle},
+	.Middle_Two        = {.Middle, .Ring},
+	.Back_Two          = {.Ring, .Little},
+	.Pinch             = {.Index, .Middle, .Ring, .Little},
+	.Sloper            = {.Index, .Middle, .Ring, .Little},
+}
+
+default_grips :: proc(allocator := context.allocator) -> [dynamic]Grip {
+	grips := make([dynamic]Grip, allocator)
+	append(&grips, Grip{style = .Half_Crimp, edge_mm = 17, enabled = true})
+	append(&grips, Grip{style = .Full_Crimp, edge_mm = 17, enabled = true})
+	append(&grips, Grip{style = .Middle_Two, edge_mm = 25, enabled = true})
+	return grips
+}
+
+// Load to put on a grip, in kg. ok is false when the maximum is unknown.
+target_kg :: proc(grip: Grip, load_percent: int) -> (kg: f64, ok: bool) {
+	if grip.max_kg <= 0 {
+		return 0, false
+	}
+	return f64(grip.max_kg) * f64(load_percent) / 100, true
+}
