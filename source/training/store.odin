@@ -2,13 +2,14 @@ package training
 
 import "core:encoding/json"
 
-// A session that was interrupted, kept so that it survives iOS closing the app.
+// The session in progress, kept so that it survives the app being closed.
 Saved_Session :: struct {
-	saved_at: f64, // 0 when there is none
-	started:  f64,
-	index:    int,
-	elapsed:  f64,
-	done:     [dynamic]int,
+	saved_at:  f64, // 0 when there is none
+	started:   f64,
+	last_hold: f64, // when the latest completed hold ended
+	index:     int,
+	elapsed:   f64,
+	done:      [dynamic]int,
 }
 
 RESUME_WITHIN_S :: 30 * 60
@@ -65,7 +66,15 @@ sanitize :: proc(s: ^Store) {
 	c.load_percent = clamp(c.load_percent, LOAD_MIN, LOAD_MAX)
 	for &g in s.grips {
 		g.edge_mm = clamp(g.edge_mm, 0, EDGE_MM_MAX)
-		g.max_kg = clamp(g.max_kg, 0, MAX_KG_MAX)
+		if g.max_kg > 0 {
+			// It was typed in for whichever way of hanging was selected.
+			if max_kg(g, c.hands) == 0 {
+				set_max_kg(&g, c.hands, g.max_kg)
+			}
+			g.max_kg = 0
+		}
+		g.max_one_kg = clamp(g.max_one_kg, 0, MAX_KG_MAX)
+		g.max_both_kg = clamp(g.max_both_kg, 0, MAX_KG_MAX)
 	}
 }
 
@@ -79,6 +88,7 @@ save_session :: proc(store: ^Store, s: ^Session, started, now: f64) {
 	}
 	store.saved.saved_at = now
 	store.saved.started = started
+	store.saved.last_hold = s.last_hold
 	store.saved.index = s.index
 	store.saved.elapsed = s.elapsed
 }
@@ -91,8 +101,7 @@ forget_session :: proc(store: ^Store) {
 // Rebuilds an interrupted session, paused, if it is recent and still fits.
 restore_session :: proc(store: ^Store, s: ^Session, now: f64) -> bool {
 	saved := &store.saved
-	age := now - saved.saved_at
-	if saved.saved_at <= 0 || age < 0 || age > RESUME_WITHIN_S {
+	if saved.saved_at <= 0 || abs(now - saved.saved_at) > RESUME_WITHIN_S {
 		return false
 	}
 	steps := build_plan(store.settings, store.grips[:])
@@ -103,6 +112,7 @@ restore_session :: proc(store: ^Store, s: ^Session, now: f64) -> bool {
 	session_start(s, steps, now)
 	s.index = saved.index
 	s.elapsed = clamp(saved.elapsed, 0, steps[saved.index].duration)
+	s.last_hold = saved_last_hold(saved^)
 	s.paused = true
 	for i in saved.done {
 		if i >= 0 && i < len(s.done) {
@@ -110,4 +120,29 @@ restore_session :: proc(store: ^Store, s: ^Session, now: f64) -> bool {
 		}
 	}
 	return true
+}
+
+// What to log for a saved session that can no longer be resumed. The caller
+// fills in the local day and minute. ok is false when no hold was completed.
+unfinished_log :: proc(store: ^Store) -> (log: Log, ok: bool) {
+	saved := store.saved
+	if saved.saved_at <= 0 {
+		return {}, false
+	}
+	steps := build_plan(store.settings, store.grips[:], context.temp_allocator)
+	for i in saved.done {
+		if i >= 0 && i < len(steps) && steps[i].kind == .Hold {
+			log.holds += 1
+		}
+	}
+	log.started = saved.started
+	log.ended = saved_last_hold(saved)
+	log.planned = hold_count(steps[:])
+	return log, log.holds > 0
+}
+
+@(private)
+saved_last_hold :: proc(saved: Saved_Session) -> f64 {
+	// Data saved by the first version does not have the exact time.
+	return saved.last_hold if saved.last_hold > 0 else saved.saved_at
 }

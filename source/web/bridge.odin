@@ -11,16 +11,23 @@ foreign browser {
 	set_screen :: proc(name: string) ---
 	scroll_to_top :: proc() ---
 
-	store_size :: proc() -> i32 ---
+	// Fetches the saved data and returns its size; store_read then copies it.
+	store_load :: proc() -> i32 ---
 	store_read :: proc(into: []byte) ---
 	store_write :: proc(data: []byte) -> bool ---
+	// True when another tab has saved since the last load or write.
+	store_changed :: proc() -> bool ---
+	// Keeps a copy of data this version cannot read.
+	store_set_aside :: proc() -> bool ---
 
 	unix_now :: proc() -> f64 ---
 	utc_offset_min :: proc(unix: f64) -> i32 ---
 
 	// Frames and the screen wake lock are only on while a session runs.
 	set_running :: proc(on: bool) ---
-	set_audio_mode :: proc(override_silent: bool) ---
+	claim_audio :: proc(override_silent: bool) ---
+	// Lets other apps have the speaker again.
+	release_audio :: proc(delay: f64) ---
 	tone :: proc(hz, delay, seconds, volume: f64) ---
 	say :: proc(text: string) ---
 	hush :: proc() ---

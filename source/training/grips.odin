@@ -14,12 +14,18 @@ Style :: enum {
 }
 
 Grip :: struct {
-	style:   Style,
+	style:       Style,
 	// Edge depth in millimetres (block width for a pinch). 0 means "not measured".
-	edge_mm: int,
-	// The most you can hold on this grip. 0 means "unknown, go by feel".
-	max_kg:  int,
-	enabled: bool,
+	edge_mm:     int,
+	// The most you can hold on this grip, with one hand and with both. They are
+	// kept apart because one is about half the other. 0 means "unknown, go by
+	// feel".
+	max_one_kg:  int,
+	max_both_kg: int,
+	enabled:     bool,
+
+	// Only read, from data saved before the two were kept apart.
+	max_kg:      int,
 }
 
 EDGE_MM_MAX :: 120
@@ -70,9 +76,22 @@ default_grips :: proc(allocator := context.allocator) -> [dynamic]Grip {
 }
 
 // Load to put on a grip, in kg. ok is false when the maximum is unknown.
-target_kg :: proc(grip: Grip, load_percent: int) -> (kg: f64, ok: bool) {
-	if grip.max_kg <= 0 {
+target_kg :: proc(grip: Grip, hands: Hands, load_percent: int) -> (kg: f64, ok: bool) {
+	limit := max_kg(grip, hands)
+	if limit <= 0 {
 		return 0, false
 	}
-	return f64(grip.max_kg) * f64(load_percent) / 100, true
+	return f64(limit) * f64(load_percent) / 100, true
+}
+
+max_kg :: proc(grip: Grip, hands: Hands) -> int {
+	return grip.max_both_kg if hands == .Both else grip.max_one_kg
+}
+
+set_max_kg :: proc(grip: ^Grip, hands: Hands, kg: int) {
+	if hands == .Both {
+		grip.max_both_kg = kg
+	} else {
+		grip.max_one_kg = kg
+	}
 }

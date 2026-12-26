@@ -13,6 +13,12 @@ put :: proc(format: string, args: ..any) {
 }
 
 render :: proc() {
+	if app.screen == .Done {
+		// The log can be gone if it was deleted in another tab.
+		if _, ok := tr.find_log(app.store.logs[:], app.logged); !ok {
+			app.screen = .Home
+		}
+	}
 	out = strings.builder_make(context.temp_allocator)
 	app.shown_minute = int(unix_now()) / 60
 	switch app.screen {
@@ -84,8 +90,12 @@ view_home :: proc() {
 	if app.store_failed {
 		put(`<p class="note">This browser is not letting the app save. Your sessions will be lost when you close it.</p>`)
 	}
-	if _, ok := app.deleted.?; ok {
-		put(`<p class="note" role="status">Session deleted. %s</p>`, button(.Undo_Delete, "Undo", "quiet"))
+	if app.unreadable {
+		put(`<p class="note">Your saved history could not be read, so the app started fresh. The old data is still stored on this device.</p>`)
+	}
+	if n := len(app.deleted); n > 0 {
+		label := "Session deleted." if n == 1 else fmt.tprintf("%d sessions deleted.", n)
+		put(`<p class="note toast" role="status">%s %s</p>`, label, button(.Undo_Delete, "Undo", "quiet"))
 	}
 
 	put(`<section><h2>Grips in rotation</h2><ul class="grips">`)
@@ -93,7 +103,7 @@ view_home :: proc() {
 		if g.enabled {
 			put(`<li>`)
 			draw_grip(g.style, false)
-			put(`<b>%s</b><span>%s</span></li>`, tr.style_names[g.style], grip_detail(g))
+			put(`<b>%s</b><span>%s</span></li>`, tr.style_names[g.style], grip_detail(g, app.store.settings))
 		}
 	}
 	put(`</ul></section>`)
@@ -151,7 +161,7 @@ view_recent :: proc(logs: []tr.Log, today: int) {
 	put(`<section><h2>Recent sessions</h2><ul class="logs">`)
 	#reverse for l, i in logs {
 		if len(logs) - i == SHOWN + 1 {
-			put(`</ul><details><summary>Older sessions</summary><ul class="logs">`)
+			put(`</ul><details id="older"><summary>Older sessions</summary><ul class="logs">`)
 		}
 		put(`<li><span><b>%s, %s</b>`, day_name(l.day, today), clock(l.minute))
 		put(`<small>%d of %d holds%s</small></span>`, l.holds, l.planned, feel_suffix(l.feel))
@@ -166,10 +176,10 @@ view_recent :: proc(logs: []tr.Log, today: int) {
 view_session :: proc() {
 	s := &app.session
 	step := tr.current(s)
-	grip := app.store.grips[step.grip]
+	grip := app.run_grips[step.grip]
 
 	put(`<div class="run"><div class="level" id="level"></div>`)
-	put(`<div class="top"><span>Round %d of %d</span><div class="pips" aria-hidden="true">`, step.round + 1, tr.round_count(app.store.settings))
+	put(`<div class="top"><span>Round %d of %d</span><div class="pips" aria-hidden="true">`, step.round + 1, tr.round_count(app.run_settings))
 	for other, i in s.steps {
 		if other.kind == .Hold {
 			state := "done" if s.done[i] else "here" if i == s.index || i == s.index + 1 && step.kind != .Hold else ""
@@ -197,7 +207,7 @@ view_session :: proc() {
 	if step.kind != .Hold || s.paused {
 		put(`<span>%s%s</span>`, "" if step.kind == .Hold else "Next: ", hand_name(step.hand))
 	}
-	put(`<b>%s</b><span>%s</span></p></div></div>`, tr.style_names[grip.style], grip_detail(grip))
+	put(`<b>%s</b><span>%s</span></p></div></div>`, tr.style_names[grip.style], grip_detail(grip, app.run_settings))
 
 	put(`<p class="wake" id="wake" role="status">%s</p>`, wake_text())
 	put(`<div class="controls">`)
@@ -226,13 +236,16 @@ wake_text :: proc() -> string {
 }
 
 view_done :: proc() {
-	logs := app.store.logs[:]
-	log := logs[len(logs) - 1]
+	index, _ := tr.find_log(app.store.logs[:], app.logged)
+	log := app.store.logs[index]
 	ready := log.ended + tr.RECOVERY_S
-	ready_clock := clock(tr.local_time(ready, int(utc_offset_min(ready))).second / 60)
+	from := "again now"
+	if ready > unix_now() {
+		from = fmt.tprintf("for the next session from %s", clock(tr.local_time(ready, int(utc_offset_min(ready))).second / 60))
+	}
 
-	put(`<section class="hero"><p class="big">%s</p>`, "Session done" if log.holds == log.planned else "Ended early")
-	put(`<p>%d of %d holds. Your fingers are ready for the next session from %s.</p></section>`, log.holds, log.planned, ready_clock)
+	put(`<section class="hero"><p class="big">%s</p>`, "Session done" if app.ran_out else "Ended early")
+	put(`<p>%d of %d holds. Your fingers are ready %s.</p></section>`, log.holds, log.planned, from)
 
 	put(`<section><h2>How did the load feel?</h2><div class="choices">`)
 	for feel in tr.Feel {
@@ -251,7 +264,7 @@ view_done :: proc() {
 		put(`Go clearly lighter next time. If a finger hurts, skip sessions until it settles, and see a physio if it does not.`)
 	}
 	put(`</p></section><section class="actions">%s`, button(.Go_Home, "Done", "start"))
-	put(`<button class="quiet" data-a="%d" data-n="%d">Delete this session</button></section>`, int(Action.Delete_Log), len(logs) - 1)
+	put(`<button class="quiet" data-a="%d" data-n="%d">Delete this session</button></section>`, int(Action.Delete_Log), index)
 }
 
 // ---- Setup ---------------------------------------------------------------
@@ -265,7 +278,7 @@ view_setup :: proc() {
 		open := app.open_grip == i
 		put(`<li><div class="row"><button class="name" data-a="%d" data-n="%d" aria-expanded="%v">`, int(Action.Open_Grip), i, open)
 		draw_grip(g.style, false)
-		put(`<span><b>%s</b><small>%s</small></span></button>`, tr.style_names[g.style], grip_detail(g))
+		put(`<span><b>%s</b><small>%s</small></span></button>`, tr.style_names[g.style], grip_detail(g, s))
 		toggle(.Toggle_Grip, i, g.enabled, tr.style_names[g.style])
 		put(`</div>`)
 		if open {
@@ -322,8 +335,8 @@ view_grip_editor :: proc(g: tr.Grip, i: int) {
 	}
 	put(`</div>`)
 	stepper(.Set_Edge, i, "Block width" if g.style == .Pinch else "Edge depth", "mm", g.edge_mm, 0, tr.EDGE_MM_MAX, 1)
-	per_hand := app.store.settings.hands == .One_At_A_Time
-	stepper(.Set_Max, i, "Your max, one hand" if per_hand else "Your max, both hands", "kg", g.max_kg, 0, tr.MAX_KG_MAX, 1)
+	hands := app.store.settings.hands
+	stepper(.Set_Max, i, "Your max, both hands" if hands == .Both else "Your max, one hand", "kg", tr.max_kg(g, hands), 0, tr.MAX_KG_MAX, 1)
 	put(`<p class="hint">Leave the max empty to go by feel.</p>`)
 	put(`<button class="quiet" data-a="%d" data-n="%d">Remove this grip</button></div>`, int(Action.Remove_Grip), i)
 }
@@ -369,9 +382,9 @@ stepper :: proc(action: Action, arg: int, label, unit: string, value, lo, hi, st
 	put(`<button data-a="%d" data-n="%d" data-v="%d" aria-label="More">+</button></div></div>`, a, arg, min(hi, value + step))
 }
 
-grip_detail :: proc(g: tr.Grip) -> string {
+grip_detail :: proc(g: tr.Grip, s: tr.Settings) -> string {
 	load := "light stretch"
-	if kg, ok := tr.target_kg(g, app.store.settings.load_percent); ok {
+	if kg, ok := tr.target_kg(g, s.hands, s.load_percent); ok {
 		load = fmt.tprintf("about %.0f kg", kg)
 	}
 	if g.edge_mm > 0 {

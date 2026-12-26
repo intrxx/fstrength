@@ -62,6 +62,35 @@ sessions_on :: proc(logs: []Log, day: int) -> (n: int) {
 	return
 }
 
+// Adds a log in time order and returns its place. A session can only be logged
+// once: if it is already there, the entry with more holds stays.
+add_log :: proc(logs: ^[dynamic]Log, log: Log) -> int {
+	for l, i in logs {
+		if l.started == log.started {
+			if l.holds >= log.holds {
+				return i
+			}
+			ordered_remove(logs, i)
+			break
+		}
+	}
+	at := len(logs)
+	for at > 0 && logs[at - 1].ended > log.ended {
+		at -= 1
+	}
+	inject_at(logs, at, log)
+	return at
+}
+
+find_log :: proc(logs: []Log, started: f64) -> (index: int, ok: bool) {
+	for l, i in logs {
+		if l.started == started {
+			return i, true
+		}
+	}
+	return -1, false
+}
+
 Date :: struct {
 	year, month, day: int,
 }

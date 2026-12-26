@@ -386,7 +386,7 @@ class WebGLInterface {
 
 			GetError: () => {
 				let err = this.lastError;
-				this.lastError = 0;
+				this.recordError(0);
 				if (err) {
 					return err;
 				}
@@ -429,14 +429,14 @@ class WebGLInterface {
 			},
 			BindBuffer: (target, buffer) => {
 				let bufferObj = buffer ? this.buffers[buffer] : null;
-				if (this.ctxVersion >= 2) {
-					if (target == 35051) {
-						this.ctx.currentPixelPackBufferBinding = buffer;
-					} else if (target == 35052) {
+				if (target == 35051) {
+					this.ctx.currentPixelPackBufferBinding = buffer;
+				} else {
+					if (target == 35052) {
 						this.ctx.currentPixelUnpackBufferBinding = buffer;
 					}
+					this.ctx.bindBuffer(target, bufferObj)
 				}
-				this.ctx.bindBuffer(target, bufferObj);
 			},
 			BindFramebuffer: (target, framebuffer) => {
 				this.ctx.bindFramebuffer(target, framebuffer ? this.framebuffers[framebuffer] : null)
@@ -501,18 +501,14 @@ class WebGLInterface {
 
 
 			CompressedTexImage2D: (target, level, internalformat, width, height, border, imageSize, data) => {
-				if (this.ctx.currentPixelUnpackBufferBinding) {
-					this.ctx.compressedTexImage2D(target, level, internalformat, width, height, border, imageSize, data);
-				} else if (data) {
+				if (data) {
 					this.ctx.compressedTexImage2D(target, level, internalformat, width, height, border, this.mem.loadBytes(data, imageSize));
 				} else {
 					this.ctx.compressedTexImage2D(target, level, internalformat, width, height, border, null);
 				}
 			},
 			CompressedTexSubImage2D: (target, level, xoffset, yoffset, width, height, format, imageSize, data) => {
-				if (this.ctx.currentPixelUnpackBufferBinding) {
-					this.ctx.compressedTexSubImage2D(target, level, xoffset, yoffset, width, height, format, imageSize, data);
-				} else if (data) {
+				if (data) {
 					this.ctx.compressedTexSubImage2D(target, level, xoffset, yoffset, width, height, format, this.mem.loadBytes(data, imageSize));
 				} else {
 					this.ctx.compressedTexSubImage2D(target, level, xoffset, yoffset, width, height, format, null);
@@ -603,7 +599,6 @@ class WebGLInterface {
 				if (obj && id != 0) {
 					this.ctx.deleteProgram(obj);
 					this.programs[id] = null;
-					this.programInfos[id] = null;
 				}
 			},
 			DeleteRenderbuffer: (id) => {
@@ -854,11 +849,7 @@ class WebGLInterface {
 
 
 			ReadnPixels: (x, y, width, height, format, type, bufSize, data) => {
-				if (this.ctx.currentPixelPackBufferBinding) {
-					this.ctx.readPixels(x, y, width, height, format, type, data);
-				} else {
-					this.ctx.readPixels(x, y, width, height, format, type, this.loadTypedArrayFromTexelType(type, bufSize, data));
-				}
+				this.ctx.readPixels(x, y, width, height, format, type, this.loadTypedArrayFromTexelType(type, bufSize, data));
 			},
 			RenderbufferStorage: (target, internalformat, width, height) => {
 				this.ctx.renderbufferStorage(target, internalformat, width, height);
@@ -895,9 +886,7 @@ class WebGLInterface {
 
 
 			TexImage2D: (target, level, internalformat, width, height, border, format, type, size, data) => {
-				if (this.ctx.currentPixelUnpackBufferBinding) {
-					this.ctx.texImage2D(target, level, internalformat, width, height, border, format, type, data);
-				} else if (data) {
+				if (data) {
 					const texelData = this.loadTypedArrayFromTexelType(type, size, data);
 					this.ctx.texImage2D(target, level, internalformat, width, height, border, format, type, texelData);
 				} else {
@@ -911,12 +900,8 @@ class WebGLInterface {
 				this.ctx.texParameteri(target, pname, param);
 			},
 			TexSubImage2D: (target, level, xoffset, yoffset, width, height, format, type, size, data) => {
-				if (this.ctx.currentPixelUnpackBufferBinding) {
-					this.ctx.texSubImage2D(target, level, xoffset, yoffset, width, height, format, type, data);
-				} else {
-					const texelData = this.loadTypedArrayFromTexelType(type, size, data);
-					this.ctx.texSubImage2D(target, level, xoffset, yoffset, width, height, format, type, texelData);
-				}
+				const texelData = this.loadTypedArrayFromTexelType(type, size, data);
+				this.ctx.texSubImage2D(target, level, xoffset, yoffset, width, height, format, type, texelData);
 			},
 
 
@@ -978,7 +963,7 @@ class WebGLInterface {
 			},
 
 			UseProgram: (program) => {
-				this.ctx.useProgram(program ? this.programs[program] : null);
+				if (program) this.ctx.useProgram(this.programs[program]);
 			},
 			ValidateProgram: (program) => {
 				if (program) this.ctx.validateProgram(this.programs[program]);
@@ -1060,9 +1045,7 @@ class WebGLInterface {
 			},
 			TexImage3D: (target, level, internalformat, width, height, depth, border, format, type, size, data) => {
 				this.assertWebGL2();
-				if (this.ctx.currentPixelUnpackBufferBinding) {
-					this.ctx.texImage3D(target, level, internalformat, width, height, depth, border, format, type, data);
-				} else if (data) {
+				if (data) {
 					const texelData = this.loadTypedArrayFromTexelType(type, size, data);
 					this.ctx.texImage3D(target, level, internalformat, width, height, depth, border, format, type, texelData);
 				} else {
@@ -1071,18 +1054,12 @@ class WebGLInterface {
 			},
 			TexSubImage3D: (target, level, xoffset, yoffset, zoffset, width, height, depth, format, type, size, data) => {
 				this.assertWebGL2();
-				if (this.ctx.currentPixelUnpackBufferBinding) {
-					this.ctx.texSubImage3D(target, level, xoffset, yoffset, zoffset, width, height, depth, format, type, data);
-				} else {
-					const texelData = this.loadTypedArrayFromTexelType(type, size, data);
-					this.ctx.texSubImage3D(target, level, xoffset, yoffset, zoffset, width, height, depth, format, type, texelData);
-				}
+				const texelData = this.loadTypedArrayFromTexelType(type, size, data);
+				this.ctx.texSubImage3D(target, level, xoffset, yoffset, zoffset, width, height, depth, format, type, texelData);
 			},
 			CompressedTexImage3D: (target, level, internalformat, width, height, depth, border, imageSize, data) => {
 				this.assertWebGL2();
-				if (this.ctx.currentPixelUnpackBufferBinding) {
-					this.ctx.compressedTexImage3D(target, level, internalformat, width, height, depth, border, imageSize, data);
-				} else if (data) {
+				if (data) {
 					this.ctx.compressedTexImage3D(target, level, internalformat, width, height, depth, border, this.mem.loadBytes(data, imageSize));
 				} else {
 					this.ctx.compressedTexImage3D(target, level, internalformat, width, height, depth, border, null);
@@ -1090,9 +1067,7 @@ class WebGLInterface {
 			},
 			CompressedTexSubImage3D: (target, level, xoffset, yoffset, zoffset, width, height, depth, format, imageSize, data) => {
 				this.assertWebGL2();
-				if (this.ctx.currentPixelUnpackBufferBinding) {
-					this.ctx.compressedTexSubImage3D(target, level, xoffset, yoffset, zoffset, width, height, depth, format, imageSize, data);
-				} else if (data) {
+				if (data) {
 					this.ctx.compressedTexSubImage3D(target, level, xoffset, yoffset, zoffset, width, height, depth, format, this.mem.loadBytes(data, imageSize));
 				} else {
 					this.ctx.compressedTexSubImage3D(target, level, xoffset, yoffset, zoffset, width, height, depth, format, null);
@@ -1260,11 +1235,6 @@ class WebGLInterface {
 				this.queries[id] = query;
 				return id;
 			},
-			GetQueryParameter: (query, pname) => {
-				this.assertWebGL2();
-				let res = this.ctx.getQueryParameter(this.queries[query], pname);
-				return res ? Number(res) : 0;
-			},
 
 			/* Sampler Objects */
 			CreateSampler: () => {
@@ -1289,7 +1259,7 @@ class WebGLInterface {
 			},
 			BindSampler: (unit, sampler) => {
 				this.assertWebGL2();
-				this.ctx.bindSampler(unit, sampler ? this.samplers[sampler] : null);
+				this.ctx.bindSampler(unit, this.samplers[sampler]);
 			},
 			SamplerParameteri: (sampler, pname, param) => {
 				this.assertWebGL2();
@@ -1317,21 +1287,17 @@ class WebGLInterface {
 				this.assertWebGL2();
 				let obj = this.syncs[id];
 				if (obj && id != 0) {
-					this.ctx.deleteSync(obj);
+					this.ctx.deleteSampler(obj);
 					this.syncs[id] = null;
 				}
 			},
 			ClientWaitSync: (sync, flags, timeout) => {
 				this.assertWebGL2();
-				return this.ctx.clientWaitSync(this.syncs[sync], flags, Number(timeout));
+				return this.ctx.clientWaitSync(this.syncs[sync], flags, timeout);
 			},
 			WaitSync: (sync, flags, timeout) => {
 				this.assertWebGL2();
-				this.ctx.waitSync(this.syncs[sync], flags, Number(timeout));
-			},
-			GetSyncParameter: (sync, pname) => {
-				this.assertWebGL2();
-				return this.ctx.getSyncParameter(this.syncs[sync], pname);
+				this.ctx.waitSync(this.syncs[sync], flags, timeout)	;
 			},
 
 
@@ -1358,7 +1324,7 @@ class WebGLInterface {
 			},
 			BindTransformFeedback: (target, tf) => {
 				this.assertWebGL2();
-				this.ctx.bindTransformFeedback(target, tf ? this.transformFeedbacks[tf] : null);
+				this.ctx.bindTransformFeedback(target, this.transformFeedbacks[tf]);
 			},
 			BeginTransformFeedback: (primitiveMode) => {
 				this.assertWebGL2();
@@ -1418,8 +1384,8 @@ class WebGLInterface {
 			GetActiveUniforms: (program, uniformIndices_ptr, uniformIndices_len, pname, res_ptr) => {
 				this.assertWebGL2();
 				let indices = this.mem.loadU32Array(uniformIndices_ptr, uniformIndices_len);
-				let res = this.ctx.getActiveUniforms(this.programs[program], indices, pname);
-				this.mem.loadI32Array(res_ptr, res.length).set(res);
+				this.ctx.getActiveUniforms(this.programs[program], indices, pname)
+				this.mem.loadI32Array(res_ptr, indices.length).set(indices)
 			},
 			GetActiveUniformBlockParameter: (program, uniformBlockIndex, pname, params_ptr) => {
 				this.assertWebGL2();
@@ -1459,7 +1425,7 @@ class WebGLInterface {
 			},
 			BindVertexArray: (vertexArray) => {
 				this.assertWebGL2();
-				this.ctx.bindVertexArray(vertexArray ? this.vaos[vertexArray] : null);
+				this.ctx.bindVertexArray(this.vaos[vertexArray]);
 			},
 		};
 	}

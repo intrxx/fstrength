@@ -1,6 +1,7 @@
 #+build !js
 package training
 
+import "core:strings"
 import "core:testing"
 
 @(private = "file")
@@ -166,7 +167,8 @@ store_round_trips_and_rejects_rubbish :: proc(t: ^testing.T) {
 	a := default_store(); defer destroy_store(&a)
 	a.settings.hands = .Both
 	a.settings.voice = false
-	a.grips[2].max_kg = 43
+	a.grips[2].max_one_kg = 43
+	a.grips[2].max_both_kg = 81
 	append(&a.logs, Log{started = 1798300000.25, ended = 1798300590.5, day = 20813, minute = 1075, holds = 19, planned = 20, feel = .Too_Hard})
 	data, ok := encode_store(a); defer delete(data)
 	testing.expect(t, ok)
@@ -189,7 +191,7 @@ store_round_trips_and_rejects_rubbish :: proc(t: ^testing.T) {
 	testing.expect_value(t, odd.settings.hold_s, HOLD_S_MIN)
 	testing.expect_value(t, odd.settings.rest_s, 50)
 	testing.expect_value(t, odd.settings.minutes, 10)
-	testing.expect_value(t, odd.grips[0], Grip{style = .Pinch, edge_mm = 0, max_kg = MAX_KG_MAX, enabled = true})
+	testing.expect_value(t, odd.grips[0], Grip{style = .Pinch, edge_mm = 0, max_one_kg = MAX_KG_MAX, enabled = true})
 }
 
 @(test)
@@ -243,9 +245,99 @@ recovery_and_days :: proc(t: ^testing.T) {
 
 @(test)
 load_target :: proc(t: ^testing.T) {
-	kg, ok := target_kg({max_kg = 45}, 40)
+	kg, ok := target_kg({max_one_kg = 45}, .One_At_A_Time, 40)
 	testing.expect(t, ok)
 	testing.expect_value(t, kg, 18)
-	_, unknown := target_kg({}, 40)
+	// A max for one way of hanging says nothing about the other.
+	_, unknown := target_kg({max_one_kg = 45}, .Both, 40)
 	testing.expect(t, !unknown)
+}
+
+@(test)
+first_version_data_still_loads :: proc(t: ^testing.T) {
+	OLD :: `{"version":1,"settings":{"hands":"%s","hold_s":10,"rest_s":50,"minutes":10,"load_percent":40,"sound":true,"voice":true,"override_silent":true},"grips":[{"style":"Half_Crimp","edge_mm":17,"max_kg":90,"enabled":true}],"logs":[{"started":1000,"ended":1590,"day":0,"minute":26,"holds":20,"planned":20,"feel":"Light"}],"saved":{"saved_at":5000,"started":4900,"index":3,"elapsed":2,"done":[0,1,2]}}`
+	for hands in ([]string{"Both", "One_At_A_Time"}) {
+		text, _ := strings.replace(OLD, "%s", hands, 1, context.temp_allocator)
+		s, ok := decode_store(transmute([]byte)text); defer destroy_store(&s)
+		testing.expect(t, ok)
+		testing.expect_value(t, len(s.logs), 1)
+		both := hands == "Both"
+		testing.expect_value(t, s.grips[0].max_both_kg, 90 if both else 0)
+		testing.expect_value(t, s.grips[0].max_one_kg, 0 if both else 90)
+		log, some := unfinished_log(&s)
+		testing.expect(t, some)
+		testing.expect_value(t, log.ended, 5000)
+		testing.expect_value(t, log.holds, 1)
+
+		// A max that is cleared afterwards must stay cleared.
+		set_max_kg(&s.grips[0], s.settings.hands, 0)
+		data, _ := encode_store(s, context.temp_allocator)
+		again, again_ok := decode_store(data); defer destroy_store(&again)
+		testing.expect(t, again_ok)
+		testing.expect_value(t, again.grips[0], Grip{style = .Half_Crimp, edge_mm = 17, enabled = true})
+	}
+}
+
+@(test)
+redone_hold_counts_only_when_completed_again :: proc(t: ^testing.T) {
+	grips := default_grips(); defer delete(grips)
+	s: Session
+	defer session_destroy(&s)
+	events: [dynamic]Event
+	defer delete(events)
+	session_start(&s, build_plan(default_settings(), grips[:]), 0)
+	for now := 0.5; now <= 21; now += 0.5 {
+		session_tick(&s, now, &events)
+	}
+	testing.expect_value(t, holds_done(&s), 1)
+	testing.expect_value(t, s.last_hold, 20)
+	session_back(&s, &events)
+	testing.expect_value(t, holds_done(&s), 0)
+	session_skip(&s, &events)
+	testing.expect_value(t, holds_done(&s), 0)
+}
+
+@(test)
+unfinished_session_is_logged_at_its_last_hold :: proc(t: ^testing.T) {
+	store := default_store(); defer destroy_store(&store)
+	_, none := unfinished_log(&store)
+	testing.expect(t, !none)
+
+	s: Session
+	defer session_destroy(&s)
+	events: [dynamic]Event
+	defer delete(events)
+	session_start(&s, build_plan(store.settings, store.grips[:]), 1000)
+	save_session(&store, &s, 1000, 1005)
+	_, too_early := unfinished_log(&store)
+	testing.expect(t, !too_early)
+
+	// Two holds end 20 s and 50 s in; the save comes hours later.
+	for now := 1000.5; now <= 1055; now += 0.5 {
+		session_tick(&s, now, &events)
+	}
+	save_session(&store, &s, 1000, 40000)
+	log, ok := unfinished_log(&store)
+	testing.expect(t, ok)
+	testing.expect_value(t, log.ended, 1050)
+	testing.expect_value(t, log.holds, 2)
+	testing.expect_value(t, log.planned, 20)
+}
+
+@(test)
+logs_stay_in_order_without_duplicates :: proc(t: ^testing.T) {
+	logs: [dynamic]Log
+	defer delete(logs)
+	testing.expect_value(t, add_log(&logs, {started = 100, ended = 200, holds = 5}), 0)
+	testing.expect_value(t, add_log(&logs, {started = 500, ended = 600, holds = 5}), 1)
+	testing.expect_value(t, add_log(&logs, {started = 300, ended = 400, holds = 5}), 1)
+	testing.expect_value(t, len(logs), 3)
+	// The same session again: more holds win, fewer do not.
+	testing.expect_value(t, add_log(&logs, {started = 300, ended = 450, holds = 9}), 1)
+	testing.expect_value(t, add_log(&logs, {started = 300, ended = 420, holds = 2}), 1)
+	testing.expect_value(t, len(logs), 3)
+	testing.expect_value(t, logs[1].holds, 9)
+	index, ok := find_log(logs[:], 500)
+	testing.expect(t, ok)
+	testing.expect_value(t, index, 2)
 }

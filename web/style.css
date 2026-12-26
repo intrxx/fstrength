@@ -32,7 +32,9 @@ button{font:inherit;color:inherit;border:0;background:var(--raise);border-radius
 button:active{opacity:.7}
 :focus-visible{outline:3px solid var(--wood);outline-offset:2px}
 button.quiet{background:none;color:var(--wood);padding-inline:12px;margin-right:-12px}
-.note .quiet{min-height:0;padding-block:0;margin:0}
+.note .quiet{min-height:44px;padding-block:0;margin:0}
+.toast{position:fixed;z-index:1;left:var(--side);right:var(--side);bottom:calc(var(--bottom) + 16px);max-width:580px;margin:auto;padding-block:4px;display:flex;align-items:center;justify-content:space-between;background:var(--ink);color:var(--deep)}
+.toast .quiet{color:var(--deep);font-weight:700}
 button.wide{width:100%;margin-top:12px}
 .start{display:block;width:100%;margin-top:24px;padding:18px;background:var(--hold);color:var(--deep);font-size:40px;line-height:1;border-radius:18px}
 .start small{font:500 16px/1.3 -apple-system,system-ui,"Segoe UI",sans-serif;color:inherit;margin-top:4px}

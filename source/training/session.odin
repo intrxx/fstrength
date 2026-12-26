@@ -8,6 +8,7 @@ Session :: struct {
 	index:     int,
 	elapsed:   f64,
 	last_now:  f64,
+	last_hold: f64, // when the latest completed hold ended
 	paused:    bool,
 	finished:  bool,
 }
@@ -79,6 +80,9 @@ session_tick :: proc(s: ^Session, now: f64, events: ^[dynamic]Event) {
 	for !s.finished && s.elapsed >= current(s).duration {
 		carry := s.elapsed - current(s).duration
 		s.done[s.index] = true
+		if current(s).kind == .Hold {
+			s.last_hold = now - carry
+		}
 		enter_step(s, s.index + 1, carry, events)
 		before = 0
 	}
@@ -110,6 +114,7 @@ session_skip :: proc(s: ^Session, events: ^[dynamic]Event) {
 }
 
 // Restarts the current step, or goes one back when it has only just begun.
+// A hold that is done over counts only if it is completed again.
 session_back :: proc(s: ^Session, events: ^[dynamic]Event) {
 	if s.finished {
 		return
@@ -118,6 +123,7 @@ session_back :: proc(s: ^Session, events: ^[dynamic]Event) {
 	if s.elapsed < 2 && target > 0 {
 		target -= 1
 	}
+	s.done[target] = false
 	enter_step(s, target, 0, events)
 }
 
