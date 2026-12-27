@@ -83,6 +83,9 @@ class App:
     def text(self):
         return self.page.inner_text("#app")
 
+    def grip(self):
+        return self.page.inner_text(".grip").replace("\xa0", " ")  # "10 kg" never wraps
+
     def heard(self, kind):
         return [h for h in self.page.evaluate("heard") if h["kind"] == kind]
 
@@ -193,6 +196,57 @@ def max_belongs_to_one_way_of_hanging(new):
     assert "about" not in app.page.inner_text(".edit"), app.page.inner_text(".edit")
     app.tap("Both")
     assert "about 36 kg" in app.page.inner_text(".edit")
+
+
+def weights_mode_uses_kilos(new):
+    app = new(data())
+    app.tap("Setup")
+    app.tap("Weights")
+    assert "share of your max" not in app.text() and "no weight set" in app.text()
+    for grip, typed in enumerate(("12,5", "10")):  # a comma, as on a Polish keyboard
+        app.page.click(f".name >> nth={grip}")
+        app.page.get_by_label("Weight, one hand").fill(typed)
+        app.page.keyboard.press("Enter")
+        app.page.wait_for_timeout(100)
+    app.page.get_by_role("button", name="More").nth(1).click()
+    assert [g["weight_one_kg"] for g in app.saved()["grips"]] == [12.5, 10.5], app.saved()["grips"]
+    app.tap("Both")
+    assert "12.5 kg" not in app.page.inner_text(".edit")
+    app.tap("One at a time")
+    app.page.get_by_role("button", name="Done").click()
+    assert "17 mm, 12.5 kg" in app.text(), app.text()
+
+    app.page.click(".start")
+    assert "12.5 kg" in app.grip() and "Change" not in app.grip(), app.grip()
+    app.run(17)
+    assert "12.5 kg" in app.grip() and "Change" not in app.grip(), app.grip()
+    app.run(12)
+    assert "Change to 10.5 kg" in app.grip(), app.grip()
+    assert app.said()[:3] == ["Get ready. Left hand, Half crimp, 12.5 kilos.", "Right hand", "Left hand, Full crimp, 10.5 kilos."], app.said()
+
+
+def equipment_switch_keeps_both_loads(new):
+    saved = data(equipment="Weights")
+    saved["grips"][0].update(max_one_kg=45, weight_one_kg=15)
+    app = new(saved)
+    assert "17 mm, 15 kg" in app.text()
+    app.tap("Setup")
+    app.tap("Hangboard")
+    assert "about 18 kg" in app.text() and "share of your max" in app.text()
+    app.tap("Weights")
+    assert "17 mm, 15 kg" in app.text()
+
+
+def huge_and_silly_numbers_are_harmless(new):
+    app = new(data(equipment="Weights"))
+    app.tap("Setup")
+    app.page.click(".name >> nth=0")
+    for label, typed, field, kept in (("Edge depth", "99999999999999", "edge_mm", 120), ("Weight, one hand", "1e300", "weight_one_kg", 250),
+                                      ("Weight, one hand", "abc", "weight_one_kg", 0), ("Weight, one hand", "-5", "weight_one_kg", 0)):
+        app.page.get_by_label(label).fill(typed)
+        app.page.keyboard.press("Enter")
+        app.page.wait_for_timeout(100)
+        assert app.saved()["grips"][0][field] == kept, (typed, app.saved()["grips"][0])
 
 
 def older_sessions_stay_open(new):

@@ -341,3 +341,31 @@ logs_stay_in_order_without_duplicates :: proc(t: ^testing.T) {
 	testing.expect(t, ok)
 	testing.expect_value(t, index, 2)
 }
+
+@(test)
+weights_are_kept_per_way_of_hanging :: proc(t: ^testing.T) {
+	a := default_store(); defer destroy_store(&a)
+	a.settings.equipment = .Weights
+	set_weight_kg(&a.grips[0], .One_At_A_Time, 12.5)
+	set_weight_kg(&a.grips[0], .Both, 30)
+	set_weight_kg(&a.grips[1], .One_At_A_Time, 11.249)
+	set_weight_kg(&a.grips[2], .One_At_A_Time, 1e30)
+	sanitize(&a)
+	data, ok := encode_store(a); defer delete(data)
+	testing.expect(t, ok)
+	b, read := decode_store(data); defer destroy_store(&b)
+	testing.expect(t, read)
+	testing.expect_value(t, b.settings.equipment, Equipment.Weights)
+	testing.expect_value(t, weight_kg(b.grips[0], .One_At_A_Time), 12.5)
+	testing.expect_value(t, weight_kg(b.grips[0], .Both), 30)
+	testing.expect_value(t, weight_kg(b.grips[1], .One_At_A_Time), 11.25)
+	testing.expect_value(t, weight_kg(b.grips[1], .Both), 0)
+	testing.expect_value(t, weight_kg(b.grips[2], .One_At_A_Time), MAX_KG_MAX)
+
+	// Data from before this setting existed is for a hangboard.
+	old, old_ok := decode_store(transmute([]byte)string(`{"version":1,"settings":{"hold_s":10},"grips":[{"style":"Pinch","max_one_kg":40,"enabled":true}]}`))
+	defer destroy_store(&old)
+	testing.expect(t, old_ok)
+	testing.expect_value(t, old.settings.equipment, Equipment.Hangboard)
+	testing.expect_value(t, old.grips[0].max_one_kg, 40)
+}

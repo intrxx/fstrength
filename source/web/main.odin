@@ -31,6 +31,8 @@ Action :: enum i32 {
 	Set_Style,
 	Set_Edge,
 	Set_Max,
+	Set_Weight,
+	Set_Equipment,
 	Set_Hands,
 	Set_Hold,
 	Set_Rest,
@@ -126,7 +128,8 @@ sync_store :: proc() -> bool {
 on_action :: proc "c" (action: Action, arg: i32, value: f64) {
 	context = app_context
 	defer free_all(context.temp_allocator)
-	act(action, int(arg), int(value))
+	// Nothing here is negative or large, and int() must not see a number that is.
+	act(action, int(arg), clamp(value, 0, 100_000))
 }
 
 @(export)
@@ -198,11 +201,12 @@ checkpoint :: proc() {
 	save()
 }
 
-act :: proc(action: Action, arg, value: int) {
+act :: proc(action: Action, arg: int, amount: f64) {
+	value := int(amount + 0.5)
 	if sync_store() {
 		// These name an entry by its place, which may have moved.
 		#partial switch action {
-		case .Delete_Log, .Open_Grip, .Toggle_Grip, .Remove_Grip, .Set_Style, .Set_Edge, .Set_Max:
+		case .Delete_Log, .Open_Grip, .Toggle_Grip, .Remove_Grip, .Set_Style, .Set_Edge, .Set_Max, .Set_Weight:
 			render()
 			return
 		}
@@ -212,7 +216,7 @@ act :: proc(action: Action, arg, value: int) {
 
 	// Grip buttons can outlive their grip by one tap; ignore those.
 	#partial switch action {
-	case .Open_Grip, .Toggle_Grip, .Remove_Grip, .Set_Style, .Set_Edge, .Set_Max:
+	case .Open_Grip, .Toggle_Grip, .Remove_Grip, .Set_Style, .Set_Edge, .Set_Max, .Set_Weight:
 		if arg < 0 || arg >= len(grips) {
 			return
 		}
@@ -296,7 +300,11 @@ act :: proc(action: Action, arg, value: int) {
 		grips[arg].edge_mm = value
 	case .Set_Max:
 		tr.set_max_kg(&grips[arg], s.hands, value)
+	case .Set_Weight:
+		tr.set_weight_kg(&grips[arg], s.hands, amount)
 
+	case .Set_Equipment:
+		s.equipment = .Weights if value == int(tr.Equipment.Weights) else .Hangboard
 	case .Set_Hands:
 		s.hands = .Both if value == int(tr.Hands.Both) else .One_At_A_Time
 	case .Set_Hold:
@@ -474,8 +482,14 @@ hand_name :: proc(hand: tr.Hand) -> string {
 	return ""
 }
 
+// Names the weight too when it is time to put it on.
 spoken_hold :: proc(step: tr.Step) -> string {
-	return fmt.tprintf("%s, %s.", hand_name(step.hand), tr.style_names[app.run_grips[step.grip].style])
+	grip := app.run_grips[step.grip]
+	kg := tr.weight_kg(grip, app.run_settings.hands)
+	if app.run_settings.equipment == .Weights && kg > 0 && step.grip != app.spoken_grip {
+		return fmt.tprintf("%s, %s, %s %s.", hand_name(step.hand), tr.style_names[grip.style], number(kg), "kilo" if kg == 1 else "kilos")
+	}
+	return fmt.tprintf("%s, %s.", hand_name(step.hand), tr.style_names[grip.style])
 }
 
 speak_hold :: proc(before: string, step: tr.Step) {

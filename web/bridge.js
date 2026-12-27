@@ -224,7 +224,7 @@
 		typedInput = null;
 		if (!el) return;
 		el.defaultValue = el.value;
-		odinApp?.on_action(+el.dataset.c, +el.dataset.n, Math.round(+el.value) || 0);
+		odinApp?.on_action(+el.dataset.c, +el.dataset.n, parseFloat(el.value.replace(",", ".")) || 0);
 	}
 
 	window.addEventListener("mousedown", () => { pressing = true; }, true);

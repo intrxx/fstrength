@@ -6,13 +6,21 @@ Hands :: enum {
 	Both,
 }
 
+// On a fixed hangboard your feet take weight off, so the load is a share of your
+// max. A portable board has a known weight attached to it.
+Equipment :: enum {
+	Hangboard,
+	Weights,
+}
+
 Settings :: struct {
+	equipment:       Equipment,
 	hands:           Hands,
 	hold_s:          int,
 	// Rest *per hand* between two holds: 50, or 20 for the denser variant.
 	rest_s:          int,
 	minutes:         int,
-	load_percent:    int,
+	load_percent:    int, // only for Hangboard
 	sound:           bool,
 	voice:           bool,
 	// Play cues even when the phone's silent switch is on.

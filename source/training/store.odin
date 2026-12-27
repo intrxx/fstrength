@@ -1,6 +1,7 @@
 package training
 
 import "core:encoding/json"
+import "core:math"
 
 // The session in progress, kept so that it survives the app being closed.
 Saved_Session :: struct {
@@ -75,7 +76,15 @@ sanitize :: proc(s: ^Store) {
 		}
 		g.max_one_kg = clamp(g.max_one_kg, 0, MAX_KG_MAX)
 		g.max_both_kg = clamp(g.max_both_kg, 0, MAX_KG_MAX)
+		g.weight_one_kg = tidy_kg(g.weight_one_kg)
+		g.weight_both_kg = tidy_kg(g.weight_both_kg)
 	}
+}
+
+// Whole grams would be silly; 10 g steps cover every plate.
+@(private)
+tidy_kg :: proc(kg: f64) -> f64 {
+	return math.round(clamp(kg, 0, MAX_KG_MAX) * 100) / 100
 }
 
 // Remembers where a session stopped.

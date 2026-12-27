@@ -207,7 +207,18 @@ view_session :: proc() {
 	if step.kind != .Hold || s.paused {
 		put(`<span>%s%s</span>`, "" if step.kind == .Hold else "Next: ", hand_name(step.hand))
 	}
-	put(`<b>%s</b><span>%s</span></p></div></div>`, tr.style_names[grip.style], grip_detail(grip, app.run_settings))
+	put(`<b>%s</b>`, tr.style_names[grip.style])
+	if kg := tr.weight_kg(grip, app.run_settings.hands); app.run_settings.equipment == .Weights && kg > 0 {
+		// The hold before this one used step.index - 1, still on the floor.
+		change := step.kind == .Rest && kg != tr.weight_kg(app.run_grips[s.steps[s.index - 1].grip], app.run_settings.hands)
+		put(`<b class="kg">%s%s&nbsp;kg</b>`, "Change to " if change else "", number(kg))
+		if grip.edge_mm > 0 {
+			put(`<span>%d mm</span>`, grip.edge_mm)
+		}
+	} else {
+		put(`<span>%s</span>`, grip_detail(grip, app.run_settings))
+	}
+	put(`</p></div></div>`)
 
 	put(`<p class="wake" id="wake" role="status">%s</p>`, wake_text())
 	put(`<div class="controls">`)
@@ -293,6 +304,10 @@ view_setup :: proc() {
 	put(`</section>`)
 
 	put(`<section><h2>Session</h2>`)
+	put(`<div class="field"><span>Train with</span><div class="segments">`)
+	segment(.Set_Equipment, int(tr.Equipment.Hangboard), "Hangboard", s.equipment == .Hangboard)
+	segment(.Set_Equipment, int(tr.Equipment.Weights), "Weights", s.equipment == .Weights)
+	put(`</div></div>`)
 	put(`<div class="field"><span>Hands</span><div class="segments">`)
 	segment(.Set_Hands, int(tr.Hands.One_At_A_Time), "One at a time", s.hands == .One_At_A_Time)
 	segment(.Set_Hands, int(tr.Hands.Both), "Both", s.hands == .Both)
@@ -301,10 +316,12 @@ view_setup :: proc() {
 	segment(.Set_Rest, 50, "50 s", s.rest_s == 50)
 	segment(.Set_Rest, 20, "20 s", s.rest_s == 20)
 	put(`</div></div>`)
-	stepper(.Set_Hold, 0, "Hold", "s", s.hold_s, tr.HOLD_S_MIN, tr.HOLD_S_MAX, 1)
-	stepper(.Set_Minutes, 0, "Length", "min", s.minutes, tr.MINUTES_MIN, tr.MINUTES_MAX, 1)
-	stepper(.Set_Load, 0, "Load, share of your max", "%", s.load_percent, tr.LOAD_MIN, tr.LOAD_MAX, 5)
-	put(`<p class="hint">%s</p></section>`, plan_summary(s))
+	stepper(.Set_Hold, 0, "Hold", "s", f64(s.hold_s), tr.HOLD_S_MIN, tr.HOLD_S_MAX, 1)
+	stepper(.Set_Minutes, 0, "Length", "min", f64(s.minutes), tr.MINUTES_MIN, tr.MINUTES_MAX, 1)
+	if s.equipment == .Hangboard {
+		stepper(.Set_Load, 0, "Load, share of your max", "%", f64(s.load_percent), tr.LOAD_MIN, tr.LOAD_MAX, 5)
+	}
+	put(`<p class="hint">%s%s</p></section>`, plan_summary(s), " Open a grip above to set its weight." if s.equipment == .Weights else "")
 
 	put(`<section><h2>Cues</h2>`)
 	setting(.Toggle_Sound, "Beeps", "", s.sound)
@@ -313,7 +330,7 @@ view_setup :: proc() {
 	put(`%s</section>`, button(.Test_Cues, "Test cues", "wide"))
 
 	put(`<section class="about"><h2>Why so light?</h2>`)
-	put(`<p>These are no-hangs: about 40%% of your maximum, a light stretch in the fingers and forearms with your feet on the ground. Tendon and ligament cells respond to the first ten minutes of loading, then need about six hours before they respond again.</p>`)
+	put(`<p>These are no-hangs: about 40%% of your maximum, a light stretch in the fingers and forearms, with your feet on the ground or a light weight on a portable board. Tendon and ligament cells respond to the first ten minutes of loading, then need about six hours before they respond again.</p>`)
 	put(`<h3>Average gain in finger strength</h3><dl>`)
 	bar("Climbing only", 0)
 	bar("No-hangs", 2.5)
@@ -334,10 +351,16 @@ view_grip_editor :: proc(g: tr.Grip, i: int) {
 		put(`<button data-a="%d" data-n="%d" data-v="%d" aria-pressed="%v">%s</button>`, int(Action.Set_Style), i, int(style), g.style == style, name)
 	}
 	put(`</div>`)
-	stepper(.Set_Edge, i, "Block width" if g.style == .Pinch else "Edge depth", "mm", g.edge_mm, 0, tr.EDGE_MM_MAX, 1)
+	stepper(.Set_Edge, i, "Block width" if g.style == .Pinch else "Edge depth", "mm", f64(g.edge_mm), 0, tr.EDGE_MM_MAX, 1)
 	hands := app.store.settings.hands
-	stepper(.Set_Max, i, "Your max, both hands" if hands == .Both else "Your max, one hand", "kg", tr.max_kg(g, hands), 0, tr.MAX_KG_MAX, 1)
-	put(`<p class="hint">Leave the max empty to go by feel.</p>`)
+	switch app.store.settings.equipment {
+	case .Hangboard:
+		stepper(.Set_Max, i, "Your max, both hands" if hands == .Both else "Your max, one hand", "kg", f64(tr.max_kg(g, hands)), 0, tr.MAX_KG_MAX, 1)
+		put(`<p class="hint">Leave the max empty to go by feel.</p>`)
+	case .Weights:
+		stepper(.Set_Weight, i, "Weight, both hands" if hands == .Both else "Weight, one hand", "kg", tr.weight_kg(g, hands), 0, tr.MAX_KG_MAX, 0.5, decimals = true)
+		put(`<p class="hint">Pick one that feels like a light stretch: about 40%% of the most you could hold for 5 to 10 seconds.</p>`)
+	}
 	put(`<button class="quiet" data-a="%d" data-n="%d">Remove this grip</button></div>`, int(Action.Remove_Grip), i)
 }
 
@@ -370,22 +393,35 @@ setting :: proc(action: Action, label, hint: string, on: bool) {
 	put(`</div>`)
 }
 
-stepper :: proc(action: Action, arg: int, label, unit: string, value, lo, hi, step: int) {
+stepper :: proc(action: Action, arg: int, label, unit: string, value, lo, hi, step: f64, decimals := false) {
 	a := int(action)
 	put(`<div class="field"><label for="f%d-%d">%s</label><div class="stepper">`, a, arg, label)
-	put(`<button data-a="%d" data-n="%d" data-v="%d" aria-label="Less">&minus;</button>`, a, arg, max(lo, value - step))
-	put(`<input id="f%d-%d" type="number" inputmode="numeric" min="%d" max="%d" data-c="%d" data-n="%d" placeholder="&ndash;" value="`, a, arg, lo, hi, a, arg)
+	put(`<button data-a="%d" data-n="%d" data-v="%s" aria-label="Less">&minus;</button>`, a, arg, number(max(lo, value - step)))
+	// A number field may refuse the decimal comma, depending on the phone's
+	// language. A text field takes both, and bridge.js reads both.
+	put(`<input id="f%d-%d" %s data-c="%d" data-n="%d" placeholder="&ndash;" value="`, a, arg, `type="text" inputmode="decimal" autocomplete="off"` if decimals else `type="number" inputmode="numeric"`, a, arg)
 	if value > 0 {
-		put(`%d`, value)
+		put(`%s`, number(value))
 	}
 	put(`"><span>%s</span>`, unit)
-	put(`<button data-a="%d" data-n="%d" data-v="%d" aria-label="More">+</button></div></div>`, a, arg, min(hi, value + step))
+	put(`<button data-a="%d" data-n="%d" data-v="%s" aria-label="More">+</button></div></div>`, a, arg, number(min(hi, value + step)))
+}
+
+// 12 as "12", 12.5 as "12.5".
+number :: proc(value: f64) -> string {
+	return strings.trim_right(strings.trim_right(fmt.tprintf("%.2f", value), "0"), ".")
 }
 
 grip_detail :: proc(g: tr.Grip, s: tr.Settings) -> string {
 	load := "light stretch"
-	if kg, ok := tr.target_kg(g, s.hands, s.load_percent); ok {
-		load = fmt.tprintf("about %.0f kg", kg)
+	switch s.equipment {
+	case .Hangboard:
+		if kg, ok := tr.target_kg(g, s.hands, s.load_percent); ok {
+			load = fmt.tprintf("about %.0f kg", kg)
+		}
+	case .Weights:
+		kg := tr.weight_kg(g, s.hands)
+		load = fmt.tprintf("%s kg", number(kg)) if kg > 0 else "no weight set"
 	}
 	if g.edge_mm > 0 {
 		return fmt.tprintf("%d mm, %s", g.edge_mm, load)

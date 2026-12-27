@@ -1,7 +1,7 @@
 # fstrength
 
 A no-hang finger trainer for climbers, written in Odin and run as a web app on the phone.
-Light holds (about 40% of max), 10 s on and 50 s off per hand, 10 minutes, twice a day, six hours apart.
+Light holds (about 40% of max on a hangboard, or a set weight on a portable board), 10 s on and 50 s off per hand, 10 minutes, twice a day, six hours apart.
 
 ## Build
 
