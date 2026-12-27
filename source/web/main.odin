@@ -2,12 +2,15 @@ package web
 
 import "base:runtime"
 import "core:fmt"
+import "core:math"
 
 import tr "../training"
 
 Screen :: enum {
 	Home,
 	Setup,
+	Heavy, // before a heavy session
+	Test,  // before a max test and between its tries
 	Session,
 	Done,
 }
@@ -22,6 +25,12 @@ Action :: enum i32 {
 	Rate,
 	Go_Home,
 	Go_Setup,
+	Go_Heavy,
+	Go_Test,
+	Start_Heavy,
+	Start_Try,
+	Answer_Try,
+	Finish_Test,
 	Delete_Log,
 	Undo_Delete,
 	Open_Grip,
@@ -31,7 +40,12 @@ Action :: enum i32 {
 	Set_Style,
 	Set_Edge,
 	Set_Max,
+	Set_Strong_Max,
 	Set_Weight,
+	Set_Strong_Grip,
+	Set_Bodyweight,
+	Set_Heavy_Percent,
+	Set_Try,
 	Set_Equipment,
 	Set_Hands,
 	Set_Hold,
@@ -53,6 +67,7 @@ App :: struct {
 	events:       [dynamic]tr.Event,
 	// What the session was planned with. The store can change under it when
 	// the app is also open in another tab.
+	run_kind:     tr.Kind,
 	run_settings: tr.Settings,
 	run_grips:    [dynamic]tr.Grip,
 	spoken_grip:  int, // the last grip the voice named, or -1
@@ -87,12 +102,18 @@ main :: proc() {
 
 	if tr.restore_session(&app.store, &app.session, unix_now()) {
 		app.started = app.store.saved.started
-		remember_plan()
+		remember_plan(app.store.saved.kind)
 		go(.Session)
+	} else if tr.test_is_recent(app.store.test, unix_now()) {
+		go(.Test)
 	} else {
 		if log, ok := tr.unfinished_log(&app.store); ok {
 			log_session(log)
 			tr.forget_session(&app.store)
+			save()
+		}
+		if app.store.test.started > 0 {
+			log_test()
 			save()
 		}
 		go(.Home)
@@ -128,14 +149,18 @@ sync_store :: proc() -> bool {
 on_action :: proc "c" (action: Action, arg: i32, value: f64) {
 	context = app_context
 	defer free_all(context.temp_allocator)
-	// Nothing here is negative or large, and int() must not see a number that is.
-	act(action, int(arg), clamp(value, 0, 100_000))
+	// int() must not see a number that is too large. Only the weight for a try
+	// can be negative: that much comes off your bodyweight.
+	act(action, int(arg), clamp(value, -100_000, 100_000))
 }
 
 @(export)
 on_frame :: proc "c" (now: f64) {
 	context = app_context
 	defer free_all(context.temp_allocator)
+	if app.screen == .Test {
+		refresh_rest(now)
+	}
 	if app.screen != .Session {
 		return
 	}
@@ -166,6 +191,19 @@ on_hidden :: proc "c" () {
 	if app.screen == .Session && !app.session.paused {
 		pause(true)
 	}
+	if app.screen == .Test {
+		set_running(false)
+	}
+}
+
+// Called when the app comes into view, also the first time.
+@(export)
+on_shown :: proc "c" () {
+	context = app_context
+	defer free_all(context.temp_allocator)
+	if app.screen == .Test && app.store.test.started > 0 {
+		set_running(true)
+	}
 }
 
 @(export)
@@ -178,6 +216,9 @@ on_wake_lock :: proc "c" (ok: bool) {
 go :: proc(screen: Screen) {
 	app.screen = screen
 	if screen != .Home {
+		for log in app.deleted {
+			tr.delete_log(log)
+		}
 		clear(&app.deleted)
 	}
 	render()
@@ -196,8 +237,11 @@ save :: proc() {
 // Saves the session in progress. Done after every hold, so that a dead battery
 // costs one hold at most.
 checkpoint :: proc() {
+	if app.run_kind == .Test {
+		return // A try that was cut off is simply done again.
+	}
 	sync_store()
-	tr.save_session(&app.store, &app.session, app.started, unix_now())
+	tr.save_session(&app.store, &app.session, app.run_kind, app.started, unix_now())
 	save()
 }
 
@@ -206,7 +250,7 @@ act :: proc(action: Action, arg: int, amount: f64) {
 	if sync_store() {
 		// These name an entry by its place, which may have moved.
 		#partial switch action {
-		case .Delete_Log, .Open_Grip, .Toggle_Grip, .Remove_Grip, .Set_Style, .Set_Edge, .Set_Max, .Set_Weight:
+		case .Delete_Log, .Open_Grip, .Toggle_Grip, .Remove_Grip, .Set_Style, .Set_Edge, .Set_Max, .Set_Strong_Max, .Set_Weight, .Set_Strong_Grip:
 			render()
 			return
 		}
@@ -216,7 +260,7 @@ act :: proc(action: Action, arg: int, amount: f64) {
 
 	// Grip buttons can outlive their grip by one tap; ignore those.
 	#partial switch action {
-	case .Open_Grip, .Toggle_Grip, .Remove_Grip, .Set_Style, .Set_Edge, .Set_Max, .Set_Weight:
+	case .Open_Grip, .Toggle_Grip, .Remove_Grip, .Set_Style, .Set_Edge, .Set_Max, .Set_Strong_Max, .Set_Weight, .Set_Strong_Grip:
 		if arg < 0 || arg >= len(grips) {
 			return
 		}
@@ -224,7 +268,44 @@ act :: proc(action: Action, arg: int, amount: f64) {
 
 	switch action {
 	case .Start:
-		start()
+		start(.No_Hang)
+		return
+	case .Go_Heavy:
+		go(.Heavy)
+		return
+	case .Start_Heavy:
+		if app.screen == .Heavy {
+			start(.Heavy)
+		}
+		return
+	case .Go_Test:
+		if app.store.test.started <= 0 {
+			tr.test_prepare(&app.store)
+		}
+		go(.Test)
+		return
+	case .Start_Try:
+		if app.screen != .Test || app.store.test.asking {
+			return
+		}
+		if app.store.test.started <= 0 && !tr.test_begin(&app.store, unix_now()) {
+			return
+		}
+		save()
+		start(.Test)
+		return
+	case .Answer_Try:
+		if app.screen != .Test || !app.store.test.asking {
+			return
+		}
+		if tr.test_answer(&app.store.test, arg == 1, tr.strong_hands(s^)) {
+			finish_test()
+			return
+		}
+	case .Finish_Test:
+		if app.screen == .Test {
+			finish_test()
+		}
 		return
 	case .Toggle_Pause:
 		if app.screen == .Session {
@@ -265,8 +346,10 @@ act :: proc(action: Action, arg: int, amount: f64) {
 		if arg < 0 || arg >= len(app.store.logs) || is_double_tap() {
 			return
 		}
-		append(&app.deleted, app.store.logs[arg])
+		log := app.store.logs[arg]
+		append(&app.deleted, log)
 		ordered_remove(&app.store.logs, arg)
+		tr.take_back_test(grips[:], app.store.logs[:], log)
 		if app.screen == .Done {
 			app.screen = .Home
 			scroll_to_top()
@@ -275,7 +358,11 @@ act :: proc(action: Action, arg: int, amount: f64) {
 		if is_double_tap() {
 			return
 		}
-		for log in app.deleted {
+		// The last one deleted comes back first, so that the maxes do too.
+		#reverse for &log in app.deleted {
+			if tr.is_latest_test(app.store.logs[:], log) {
+				tr.apply_test(grips[:], &log)
+			}
 			tr.add_log(&app.store.logs, log)
 		}
 		clear(&app.deleted)
@@ -299,9 +386,27 @@ act :: proc(action: Action, arg: int, amount: f64) {
 	case .Set_Edge:
 		grips[arg].edge_mm = value
 	case .Set_Max:
-		tr.set_max_kg(&grips[arg], s.hands, value)
+		tr.set_max_kg(&grips[arg], s.hands, amount)
+	case .Set_Strong_Max:
+		tr.set_max_kg(&grips[arg], tr.strong_hands(s^), amount)
 	case .Set_Weight:
 		tr.set_weight_kg(&grips[arg], s.hands, amount)
+
+	case .Set_Strong_Grip:
+		tr.pick_strong_grip(grips[:], arg)
+		if app.store.test.started <= 0 {
+			tr.test_prepare(&app.store)
+		}
+	case .Set_Bodyweight:
+		s.bodyweight_kg = amount
+		tr.sanitize(&app.store)
+		if app.store.test.started <= 0 {
+			tr.test_prepare(&app.store)
+		}
+	case .Set_Heavy_Percent:
+		s.heavy_percent = value
+	case .Set_Try:
+		tr.test_set_kg(&app.store.test, tr.own_weight(s^) + amount)
 
 	case .Set_Equipment:
 		s.equipment = .Weights if value == int(tr.Equipment.Weights) else .Hangboard
@@ -350,15 +455,16 @@ log_session :: proc(log: tr.Log) {
 	tr.add_log(&app.store.logs, log)
 }
 
-remember_plan :: proc() {
-	app.run_settings = app.store.settings
-	clear(&app.run_grips)
-	append(&app.run_grips, ..app.store.grips[:])
+remember_plan :: proc(kind: tr.Kind) {
+	delete(app.run_grips)
+	app.run_kind = kind
+	app.run_settings, app.run_grips = tr.run_setup(app.store, kind)
 	app.spoken_grip = -1
 }
 
-start :: proc() {
-	steps := tr.build_plan(app.store.settings, app.store.grips[:])
+start :: proc(kind: tr.Kind) {
+	remember_plan(kind)
+	steps := tr.build_plan(app.run_settings, app.run_grips[:])
 	if len(steps) == 0 {
 		delete(steps)
 		return
@@ -367,7 +473,6 @@ start :: proc() {
 	app.started = now
 	clear(&app.events)
 	tr.session_start(&app.session, steps, now)
-	remember_plan()
 
 	// iOS only lets sound and speech start from a tap, so make some right here.
 	claim_audio(app.store.settings.override_silent)
@@ -428,6 +533,9 @@ handle_events :: proc() {
 			}
 		case .Countdown:
 			cue_tick(tr.current(&app.session).kind != .Hold)
+		case .Warning:
+			cue_tick(true)
+			speak(fmt.tprintf("%d seconds.", e.value))
 		case .Froze:
 			set_running(false)
 			hush()
@@ -448,18 +556,17 @@ handle_events :: proc() {
 
 // Logs whatever was completed and shows the summary.
 finish :: proc(ran_out: bool) {
+	if app.run_kind == .Test {
+		end_try(ran_out)
+		return
+	}
 	set_running(false)
 	hush()
 	sync_store()
-	holds := tr.holds_done(&app.session)
-	if holds > 0 {
-		// Recovery starts at the last hold, not at the tap on End session.
-		log_session({
-			started = app.started,
-			ended   = app.session.last_hold,
-			holds   = holds,
-			planned = tr.hold_count(app.session.steps[:]),
-		})
+	// Recovery starts at the last hold, not at the tap on End session.
+	log, some := tr.session_log(app.session.steps[:], app.session.done[:], app.run_kind, app.run_settings, app.run_grips[:], app.started, app.session.last_hold)
+	if some {
+		log_session(log)
 	}
 	app.logged = app.started
 	app.ran_out = ran_out
@@ -470,7 +577,78 @@ finish :: proc(ran_out: bool) {
 	release_audio(CUES_FADE_S if ran_out else 0)
 	tr.forget_session(&app.store)
 	save()
-	go(.Done if holds > 0 else .Home)
+	go(.Done if some else .Home)
+}
+
+// ---- Max test
+
+// The timer of one try is over. Ended by hand, the try does not count.
+end_try :: proc(ran_out: bool) {
+	hush()
+	sync_store()
+	if ran_out {
+		tr.test_tried(&app.store.test, unix_now())
+		cue_release()
+		speak("Rest. Did you hold it?")
+	}
+	save()
+	app.shown_second = -1
+	// Keeps the screen on, also through the rest.
+	set_running(true)
+	go(.Test)
+}
+
+// Runs every frame between two tries.
+refresh_rest :: proc(now: f64) {
+	test := app.store.test
+	if test.started <= 0 || test.rested_from <= 0 {
+		return
+	}
+	left := rest_seconds(now)
+	if left == app.shown_second {
+		return
+	}
+	was := app.shown_second
+	app.shown_second = left
+	if left > 0 {
+		set_text("rest", minutes_seconds(left))
+	} else {
+		render()
+		if was > 0 {
+			cue_tick(true)
+			speak("Rest is over.")
+		}
+	}
+}
+
+rest_seconds :: proc(now: f64) -> int {
+	return int(math.ceil(tr.test_rest_left(app.store.test, now)))
+}
+
+// Moves the test into the history and sets the max it found.
+log_test :: proc() -> bool {
+	log, ok := tr.test_log(app.store)
+	app.store.test = {}
+	if ok {
+		tr.apply_test(app.store.grips[:], &log)
+		log_session(log)
+		app.logged = log.started
+	}
+	return ok
+}
+
+finish_test :: proc() {
+	set_running(false)
+	hush()
+	sync_store()
+	app.ran_out = true
+	done := log_test()
+	save()
+	if done {
+		cue_finish()
+	}
+	release_audio(CUES_FADE_S)
+	go(.Done if done else .Home)
 }
 
 hand_name :: proc(hand: tr.Hand) -> string {
@@ -485,9 +663,8 @@ hand_name :: proc(hand: tr.Hand) -> string {
 // Names the weight too when it is time to put it on.
 spoken_hold :: proc(step: tr.Step) -> string {
 	grip := app.run_grips[step.grip]
-	kg := tr.weight_kg(grip, app.run_settings.hands)
-	if app.run_settings.equipment == .Weights && kg > 0 && step.grip != app.spoken_grip {
-		return fmt.tprintf("%s, %s, %s %s.", hand_name(step.hand), tr.style_names[grip.style], number(kg), "kilo" if kg == 1 else "kilos")
+	if load := run_load(grip, spoken = true); load != "" && step.grip != app.spoken_grip {
+		return fmt.tprintf("%s, %s, %s.", hand_name(step.hand), tr.style_names[grip.style], load)
 	}
 	return fmt.tprintf("%s, %s.", hand_name(step.hand), tr.style_names[grip.style])
 }

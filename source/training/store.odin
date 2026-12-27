@@ -5,6 +5,7 @@ import "core:math"
 
 // The session in progress, kept so that it survives the app being closed.
 Saved_Session :: struct {
+	kind:      Kind,
 	saved_at:  f64, // 0 when there is none
 	started:   f64,
 	last_hold: f64, // when the latest completed hold ended
@@ -21,6 +22,7 @@ Store :: struct {
 	grips:    [dynamic]Grip,
 	logs:     [dynamic]Log,
 	saved:    Saved_Session,
+	test:     Strength_Test,
 }
 
 STORE_VERSION :: 1
@@ -37,6 +39,9 @@ default_store :: proc(allocator := context.allocator) -> Store {
 
 destroy_store :: proc(s: ^Store) {
 	delete(s.grips)
+	for l in s.logs {
+		delete_log(l)
+	}
 	delete(s.logs)
 	delete(s.saved.done)
 	s^ = {}
@@ -65,6 +70,15 @@ sanitize :: proc(s: ^Store) {
 	c.rest_s = 20 if c.rest_s == 20 else 50
 	c.minutes = clamp(c.minutes, MINUTES_MIN, MINUTES_MAX)
 	c.load_percent = clamp(c.load_percent, LOAD_MIN, LOAD_MAX)
+	c.bodyweight_kg = tidy_kg(c.bodyweight_kg)
+	known := false
+	for percent in HEAVY_PERCENTS {
+		known ||= c.heavy_percent == percent
+	}
+	if !known {
+		c.heavy_percent = HEAVY_PERCENTS[0]
+	}
+	s.test.kg = tidy_kg(s.test.kg)
 	for &g in s.grips {
 		g.edge_mm = clamp(g.edge_mm, 0, EDGE_MM_MAX)
 		if g.max_kg > 0 {
@@ -74,8 +88,8 @@ sanitize :: proc(s: ^Store) {
 			}
 			g.max_kg = 0
 		}
-		g.max_one_kg = clamp(g.max_one_kg, 0, MAX_KG_MAX)
-		g.max_both_kg = clamp(g.max_both_kg, 0, MAX_KG_MAX)
+		g.max_one_kg = tidy_kg(g.max_one_kg)
+		g.max_both_kg = tidy_kg(g.max_both_kg)
 		g.weight_one_kg = tidy_kg(g.weight_one_kg)
 		g.weight_both_kg = tidy_kg(g.weight_both_kg)
 	}
@@ -88,13 +102,14 @@ tidy_kg :: proc(kg: f64) -> f64 {
 }
 
 // Remembers where a session stopped.
-save_session :: proc(store: ^Store, s: ^Session, started, now: f64) {
+save_session :: proc(store: ^Store, s: ^Session, kind: Kind, started, now: f64) {
 	clear(&store.saved.done)
 	for done, i in s.done {
 		if done {
 			append(&store.saved.done, i)
 		}
 	}
+	store.saved.kind = kind
 	store.saved.saved_at = now
 	store.saved.started = started
 	store.saved.last_hold = s.last_hold
@@ -113,7 +128,8 @@ restore_session :: proc(store: ^Store, s: ^Session, now: f64) -> bool {
 	if saved.saved_at <= 0 || abs(now - saved.saved_at) > RESUME_WITHIN_S {
 		return false
 	}
-	steps := build_plan(store.settings, store.grips[:])
+	settings, grips := run_setup(store^, saved.kind, context.temp_allocator)
+	steps := build_plan(settings, grips[:])
 	if saved.index < 0 || saved.index >= len(steps) {
 		delete(steps)
 		return false
@@ -131,23 +147,51 @@ restore_session :: proc(store: ^Store, s: ^Session, now: f64) -> bool {
 	return true
 }
 
-// What to log for a saved session that can no longer be resumed. The caller
-// fills in the local day and minute. ok is false when no hold was completed.
+// What to log for a saved session that can no longer be resumed.
 unfinished_log :: proc(store: ^Store) -> (log: Log, ok: bool) {
 	saved := store.saved
 	if saved.saved_at <= 0 {
 		return {}, false
 	}
-	steps := build_plan(store.settings, store.grips[:], context.temp_allocator)
+	settings, grips := run_setup(store^, saved.kind, context.temp_allocator)
+	steps := build_plan(settings, grips[:], context.temp_allocator)
+	done := make([]bool, len(steps), context.temp_allocator)
 	for i in saved.done {
-		if i >= 0 && i < len(steps) && steps[i].kind == .Hold {
+		if i >= 0 && i < len(done) {
+			done[i] = true
+		}
+	}
+	return session_log(steps[:], done, saved.kind, settings, grips[:], saved.started, saved_last_hold(saved))
+}
+
+// Sums up a session, finished or not. The caller fills in the local day and
+// minute. ok is false when no hold was completed.
+session_log :: proc(steps: []Step, done: []bool, kind: Kind, s: Settings, grips: []Grip, started, ended: f64, allocator := context.allocator) -> (log: Log, ok: bool) {
+	holds := make([]int, len(grips), context.temp_allocator)
+	for step, i in steps {
+		if step.kind == .Hold && done[i] {
+			holds[step.grip] += 1
 			log.holds += 1
 		}
 	}
-	log.started = saved.started
-	log.ended = saved_last_hold(saved)
-	log.planned = hold_count(steps[:])
-	return log, log.holds > 0
+	if log.holds == 0 {
+		return {}, false
+	}
+	log.kind = kind
+	log.started = started
+	log.ended = ended
+	log.planned = hold_count(steps)
+	log.equipment = s.equipment
+	log.hands = s.hands
+	log.bodyweight_kg = s.bodyweight_kg
+	log.loads = make([dynamic]Load, allocator)
+	for n, i in holds {
+		if n > 0 {
+			g := grips[i]
+			append(&log.loads, Load{style = g.style, edge_mm = g.edge_mm, kg = tidy_kg(run_kg(g, s, kind)), holds = n})
+		}
+	}
+	return log, true
 }
 
 @(private)

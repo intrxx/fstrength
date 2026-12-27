@@ -12,16 +12,38 @@ Feel :: enum {
 	Too_Hard,
 }
 
+// One grip as it was held in a session, kept with it so that changing a grip
+// later does not rewrite the past.
+Load :: struct {
+	style:   Style,
+	edge_mm: int,
+	kg:      f64, // in total, 0 when it went by feel; for a test the heaviest held
+	holds:   int,
+}
+
 Log :: struct {
+	kind:    Kind,
 	started: f64, // Unix seconds
 	ended:   f64, // Unix seconds
 	// Local calendar day and time when the session ended, fixed at that moment
 	// so that travelling does not move old sessions to another day.
 	day:     int, // days since 1970-01-01
 	minute:  int, // minutes since midnight
+	// In a test these count the tries that were held, and all of them.
 	holds:   int,
 	planned: int,
 	feel:    Feel,
+
+	// What it was done with. Sessions from before this was kept have no loads.
+	equipment:     Equipment,
+	hands:         Hands,
+	bodyweight_kg: f64,
+	loads:         [dynamic]Load,
+	max_before:    f64, // for a test: the max it replaced, 0 when there was none
+}
+
+delete_log :: proc(log: Log) {
+	delete(log.loads)
 }
 
 Local_Time :: struct {
@@ -63,13 +85,16 @@ sessions_on :: proc(logs: []Log, day: int) -> (n: int) {
 }
 
 // Adds a log in time order and returns its place. A session can only be logged
-// once: if it is already there, the entry with more holds stays.
+// once: if it is already there, the entry with more holds stays. The list owns
+// the log from here on.
 add_log :: proc(logs: ^[dynamic]Log, log: Log) -> int {
 	for l, i in logs {
 		if l.started == log.started {
 			if l.holds >= log.holds {
+				delete_log(log)
 				return i
 			}
+			delete_log(l)
 			ordered_remove(logs, i)
 			break
 		}

@@ -19,16 +19,22 @@ FREEZE_S :: 2.0
 
 COUNTDOWN_FROM :: 3
 
+// After a rest longer than this you need a warning in time to get back into
+// place and pick up the weight.
+LONG_REST_S :: 50
+WARN_AT     :: 10
+
 Event_Kind :: enum {
 	Step_Started,
 	Countdown,
+	Warning,
 	Finished,
 	Froze,
 }
 
 Event :: struct {
 	kind:  Event_Kind,
-	// Seconds left, for Countdown.
+	// Seconds left, for Countdown and Warning.
 	value: int,
 }
 
@@ -89,8 +95,12 @@ session_tick :: proc(s: ^Session, now: f64, events: ^[dynamic]Event) {
 	if s.finished {
 		return
 	}
-	if after := display_seconds(s); after < before && after <= COUNTDOWN_FROM {
+	after := display_seconds(s)
+	if after < before && after <= COUNTDOWN_FROM {
 		append(events, Event{kind = .Countdown, value = after})
+	}
+	if after <= WARN_AT && before > WARN_AT && current(s).kind == .Rest && current(s).duration > LONG_REST_S {
+		append(events, Event{kind = .Warning, value = after})
 	}
 }
 

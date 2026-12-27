@@ -1,7 +1,12 @@
 # fstrength
 
-A no-hang finger trainer for climbers, written in Odin and run as a web app on the phone.
+A finger trainer for climbers, built around no-hangs, written in Odin and run as a web app on the phone.
 Light holds (about 40% of max on a hangboard, or a set weight on a portable board), 10 s on and 50 s off per hand, 10 minutes, twice a day, six hours apart.
+
+It also has a max test and heavy hangs, two days apart. Both follow the protocols in [Effects of Different Loading Programs on Finger Strength in Rock Climbers](https://doi.org/10.1186/s40798-024-00793-7), where doing both kinds of training gained the most:
+
+- Max test: hold a weight for 7 s, rest 2 min, add up to 5 kg, until one is too heavy. At most 8 tries.
+- Heavy hangs: 6 holds of 10 s at 85, 90 or 95% of that max, 2 min rest. They open up once you can hold your bodyweight on 20 mm.
 
 ## Build
 

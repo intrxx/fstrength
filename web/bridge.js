@@ -257,6 +257,7 @@
 			odinApp?.on_hidden();
 		} else {
 			odinApp?.on_idle();
+			odinApp?.on_shown();
 		}
 	});
 	window.addEventListener("pagehide", () => odinApp?.on_hidden());
@@ -273,6 +274,7 @@
 		wasm.setMemory(instance.exports.memory);
 		instance.exports._start();
 		odinApp = instance.exports;
+		if (!document.hidden) odinApp.on_shown();
 	})().catch((error) => {
 		console.error(error);
 		app.innerHTML = `<header><h1>fstrength</h1></header><p class="note">The app could not start. Close it and open it again.</p>`;

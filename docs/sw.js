@@ -1,7 +1,7 @@
 "use strict";
 // Keeps the whole app on the phone so it opens without a network. build.ps1
 // fills in the two constants; a changed version makes phones fetch the update.
-const VERSION = "2dc8d21bba24";
+const VERSION = "e493774ba1b2";
 const FILES = ["./", "bridge.js", "display-font-license.txt", "display.woff2", "fstrength.wasm", "icon-180.png", "icon-192.png", "icon-512.png", "icon.svg", "index.html", "manifest.webmanifest", "odin.js", "style.css"];
 const PREFIX = "fstrength-";
 const CACHE = PREFIX + VERSION;

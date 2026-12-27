@@ -1,7 +1,7 @@
 {
 	"name": "fstrength",
 	"short_name": "fstrength",
-	"description": "Guided no-hang finger sessions for climbers",
+	"description": "Guided finger sessions for climbers",
 	"id": "./",
 	"start_url": "./",
 	"scope": "./",

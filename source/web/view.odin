@@ -28,6 +28,12 @@ render :: proc() {
 	case .Setup:
 		set_screen("setup")
 		view_setup()
+	case .Heavy:
+		set_screen("setup")
+		view_heavy()
+	case .Test:
+		set_screen("setup")
+		view_test()
 	case .Session:
 		step := tr.current(&app.session)
 		set_screen("paused" if app.session.paused else "hold" if step.kind == .Hold else "rest")
@@ -98,6 +104,8 @@ view_home :: proc() {
 		put(`<p class="note toast" role="status">%s %s</p>`, label, button(.Undo_Delete, "Undo", "quiet"))
 	}
 
+	view_strength(logs, local.day)
+
 	put(`<section><h2>Grips in rotation</h2><ul class="grips">`)
 	for g in app.store.grips {
 		if g.enabled {
@@ -164,7 +172,7 @@ view_recent :: proc(logs: []tr.Log, today: int) {
 			put(`</ul><details id="older"><summary>Older sessions</summary><ul class="logs">`)
 		}
 		put(`<li><span><b>%s, %s</b>`, day_name(l.day, today), clock(l.minute))
-		put(`<small>%d of %d holds%s</small></span>`, l.holds, l.planned, feel_suffix(l.feel))
+		put(`<small>%s</small></span>`, log_detail(l))
 		put(`<button class="quiet" data-a="%d" data-n="%d" aria-label="Delete session of %s, %s">Delete</button></li>`,
 			int(Action.Delete_Log), i, day_name(l.day, today), clock(l.minute))
 	}
@@ -179,7 +187,13 @@ view_session :: proc() {
 	grip := app.run_grips[step.grip]
 
 	put(`<div class="run"><div class="level" id="level"></div>`)
-	put(`<div class="top"><span>Round %d of %d</span><div class="pips" aria-hidden="true">`, step.round + 1, tr.round_count(app.run_settings))
+	put(`<div class="top"><span>`)
+	if app.run_kind == .Test {
+		put(`Try %d of up to %d`, app.store.test.tries + 1, tr.TEST_TRIES)
+	} else {
+		put(`Round %d of %d`, step.round + 1, tr.round_count(app.run_settings))
+	}
+	put(`</span><div class="pips" aria-hidden="true">`)
 	for other, i in s.steps {
 		if other.kind == .Hold {
 			state := "done" if s.done[i] else "here" if i == s.index || i == s.index + 1 && step.kind != .Hold else ""
@@ -188,7 +202,7 @@ view_session :: proc() {
 	}
 	put(`</div></div>`)
 
-	put(`<div class="count" id="count" role="timer"></div>`)
+	put(`<div class="count%s" id="count" role="timer"></div>`, " long" if step.duration >= 100 else "")
 
 	heading: string
 	switch {
@@ -208,10 +222,10 @@ view_session :: proc() {
 		put(`<span>%s%s</span>`, "" if step.kind == .Hold else "Next: ", hand_name(step.hand))
 	}
 	put(`<b>%s</b>`, tr.style_names[grip.style])
-	if kg := tr.weight_kg(grip, app.run_settings.hands); app.run_settings.equipment == .Weights && kg > 0 {
+	if load := run_load(grip); load != "" {
 		// The hold before this one used step.index - 1, still on the floor.
-		change := step.kind == .Rest && kg != tr.weight_kg(app.run_grips[s.steps[s.index - 1].grip], app.run_settings.hands)
-		put(`<b class="kg">%s%s&nbsp;kg</b>`, "Change to " if change else "", number(kg))
+		change := step.kind == .Rest && load != run_load(app.run_grips[s.steps[s.index - 1].grip])
+		put(`<b class="kg">%s%s</b>`, "Change to " if change else "", load)
 		if grip.edge_mm > 0 {
 			put(`<span>%d mm</span>`, grip.edge_mm)
 		}
@@ -249,6 +263,10 @@ wake_text :: proc() -> string {
 view_done :: proc() {
 	index, _ := tr.find_log(app.store.logs[:], app.logged)
 	log := app.store.logs[index]
+	if log.kind == .Test {
+		view_test_done(log, index)
+		return
+	}
 	ready := log.ended + tr.RECOVERY_S
 	from := "again now"
 	if ready > unix_now() {
@@ -256,24 +274,15 @@ view_done :: proc() {
 	}
 
 	put(`<section class="hero"><p class="big">%s</p>`, "Session done" if app.ran_out else "Ended early")
-	put(`<p>%d of %d holds. Your fingers are ready %s.</p></section>`, log.holds, log.planned, from)
+	put(`<p>%d of %d holds. Your fingers are ready %s.%s</p></section>`, log.holds, log.planned, from, " Leave two days before the next heavy session." if log.kind == .Heavy else "")
 
 	put(`<section><h2>How did the load feel?</h2><div class="choices">`)
 	for feel in tr.Feel {
 		if feel != .Unrated {
-			put(`<button data-a="%d" data-n="%d" aria-pressed="%v">%s</button>`, int(Action.Rate), int(feel), log.feel == feel, feel_name(feel))
+			put(`<button data-a="%d" data-n="%d" aria-pressed="%v">%s</button>`, int(Action.Rate), int(feel), log.feel == feel, feel_name(feel, log.kind))
 		}
 	}
-	put(`</div><p class="advice" role="status">`)
-	switch log.feel {
-	case .Unrated:
-	case .Light:
-		put(`That is the right load. Keep it there.`)
-	case .Some_Effort:
-		put(`Take a little weight off next time. It should feel like a stretch you could repeat all day.`)
-	case .Too_Hard:
-		put(`Go clearly lighter next time. If a finger hurts, skip sessions until it settles, and see a physio if it does not.`)
-	}
+	put(`</div><p class="advice" role="status">%s`, advice(log))
 	put(`</p></section><section class="actions">%s`, button(.Go_Home, "Done", "start"))
 	put(`<button class="quiet" data-a="%d" data-n="%d">Delete this session</button></section>`, int(Action.Delete_Log), index)
 }
@@ -336,8 +345,8 @@ view_setup :: proc() {
 	bar("No-hangs", 2.5)
 	bar("Max hangs", 3.2)
 	bar("Both", 5.8)
-	put(`</dl><p>From Crimpd app logs, in "Effect of Different Loading Programs on Finger Strength in Rock Climbers" (Gilmore, Klimek, Abrahamsson, Baar). It looked back at training people logged themselves, so read it as a good sign, not proof.</p>`)
-	put(`<p>More load is not better here. Stop if a finger hurts.</p></section>`)
+	put(`</dl><p>From Crimpd app logs, in "Effects of Different Loading Programs on Finger Strength in Rock Climbers" (Gilmore, Klimek, Abrahamsson, Baar). It looked back at training people logged themselves, so read it as a good sign, not proof. Only max hangs, alone or with no-hangs, clearly beat just climbing.</p>`)
+	put(`<p>That is why the app has both. In a no-hang more load is not better; the heavy hangs are for that. Stop if a finger hurts.</p></section>`)
 
 	bar :: proc(name: string, gain: f64) {
 		label := fmt.tprintf("+%.1f%%", gain) if gain > 0 else "no change"
@@ -355,11 +364,17 @@ view_grip_editor :: proc(g: tr.Grip, i: int) {
 	hands := app.store.settings.hands
 	switch app.store.settings.equipment {
 	case .Hangboard:
-		stepper(.Set_Max, i, "Your max, both hands" if hands == .Both else "Your max, one hand", "kg", f64(tr.max_kg(g, hands)), 0, tr.MAX_KG_MAX, 1)
-		put(`<p class="hint">Leave the max empty to go by feel.</p>`)
+		stepper(.Set_Max, i, "Your max, both hands" if hands == .Both else "Your max, one hand", "kg", tr.max_kg(g, hands), 0, tr.MAX_KG_MAX, 1, decimals = true)
+		if hands != .Both && tr.is_strong_style(g.style) {
+			stepper(.Set_Strong_Max, i, "Your max, both hands", "kg", g.max_both_kg, 0, tr.MAX_KG_MAX, 1, decimals = true)
+		}
+		put(`<p class="hint">Leave the max empty to go by feel. If you hang freely, your bodyweight counts too.</p>`)
 	case .Weights:
 		stepper(.Set_Weight, i, "Weight, both hands" if hands == .Both else "Weight, one hand", "kg", tr.weight_kg(g, hands), 0, tr.MAX_KG_MAX, 0.5, decimals = true)
 		put(`<p class="hint">Pick one that feels like a light stretch: about 40%% of the most you could hold for 5 to 10 seconds.</p>`)
+		if tr.is_strong_style(g.style) {
+			stepper(.Set_Strong_Max, i, "Your max, both hands" if hands == .Both else "Your max, one hand", "kg", tr.max_kg(g, hands), 0, tr.MAX_KG_MAX, 1, decimals = true)
+		}
 	}
 	put(`<button class="quiet" data-a="%d" data-n="%d">Remove this grip</button></div>`, int(Action.Remove_Grip), i)
 }
@@ -393,14 +408,15 @@ setting :: proc(action: Action, label, hint: string, on: bool) {
 	put(`</div>`)
 }
 
-stepper :: proc(action: Action, arg: int, label, unit: string, value, lo, hi, step: f64, decimals := false) {
+// signed is for a value that can be 0 or less, not just missing.
+stepper :: proc(action: Action, arg: int, label, unit: string, value, lo, hi, step: f64, decimals := false, signed := false) {
 	a := int(action)
 	put(`<div class="field"><label for="f%d-%d">%s</label><div class="stepper">`, a, arg, label)
 	put(`<button data-a="%d" data-n="%d" data-v="%s" aria-label="Less">&minus;</button>`, a, arg, number(max(lo, value - step)))
 	// A number field may refuse the decimal comma, depending on the phone's
 	// language. A text field takes both, and bridge.js reads both.
 	put(`<input id="f%d-%d" %s data-c="%d" data-n="%d" placeholder="&ndash;" value="`, a, arg, `type="text" inputmode="decimal" autocomplete="off"` if decimals else `type="number" inputmode="numeric"`, a, arg)
-	if value > 0 {
+	if value > 0 || signed {
 		put(`%s`, number(value))
 	}
 	put(`"><span>%s</span>`, unit)
@@ -429,24 +445,77 @@ grip_detail :: proc(g: tr.Grip, s: tr.Settings) -> string {
 	return load
 }
 
-feel_name :: proc(feel: tr.Feel) -> string {
+// Light is what a no-hang should be, and too little for a heavy session.
+feel_name :: proc(feel: tr.Feel, kind: tr.Kind) -> string {
 	switch feel {
 	case .Unrated:     return ""
-	case .Light:       return "Light stretch"
-	case .Some_Effort: return "Some effort"
+	case .Light:       return "I could do more" if kind == .Heavy else "Light stretch"
+	case .Some_Effort: return "Hard, but clean" if kind == .Heavy else "Some effort"
 	case .Too_Hard:    return "Too hard, or it hurt"
 	}
 	return ""
 }
 
-feel_suffix :: proc(feel: tr.Feel) -> string {
+feel_suffix :: proc(feel: tr.Feel, kind: tr.Kind) -> string {
 	switch feel {
 	case .Unrated:     return ""
-	case .Light:       return ", light stretch"
-	case .Some_Effort: return ", some effort"
+	case .Light:       return ", could do more" if kind == .Heavy else ", light stretch"
+	case .Some_Effort: return ", hard but clean" if kind == .Heavy else ", some effort"
 	case .Too_Hard:    return ", too hard"
 	}
 	return ""
+}
+
+advice :: proc(log: tr.Log) -> string {
+	if log.kind == .Heavy {
+		switch log.feel {
+		case .Unrated:
+		case .Light:
+			percent := app.store.settings.heavy_percent
+			for more in tr.HEAVY_PERCENTS {
+				if more > percent {
+					return fmt.tprintf("Go up to %d%% next time.", more)
+				}
+			}
+			return "Test your max again soon. It has probably gone up."
+		case .Some_Effort:
+			return "That is the right load. Stay with it."
+		case .Too_Hard:
+			return "Go lighter next time. If a finger hurts, leave heavy hangs until it settles, and see a physio if it does not."
+		}
+		return ""
+	}
+	switch log.feel {
+	case .Unrated:
+	case .Light:
+		return "That is the right load. Keep it there."
+	case .Some_Effort:
+		return "Take a little weight off next time. It should feel like a stretch you could repeat all day."
+	case .Too_Hard:
+		return "Go clearly lighter next time. If a finger hurts, skip sessions until it settles, and see a physio if it does not."
+	}
+	return ""
+}
+
+log_detail :: proc(l: tr.Log) -> string {
+	if len(l.loads) > 0 {
+		load := l.loads[0]
+		#partial switch l.kind {
+		case .Test:
+			return fmt.tprintf("Max test: %s kg, %s", number(load.kg), edge_name(load.style, load.edge_mm))
+		case .Heavy:
+			return fmt.tprintf("Heavy: %d of %d holds at %s kg%s", l.holds, l.planned, number(load.kg), feel_suffix(l.feel, l.kind))
+		}
+	}
+	text := fmt.tprintf("%d of %d holds%s", l.holds, l.planned, feel_suffix(l.feel, l.kind))
+	if l.equipment == .Weights {
+		for load in l.loads {
+			if load.kg > 0 {
+				text = fmt.tprintf("%s<br>%s: %s kg", text, edge_name(load.style, load.edge_mm), number(load.kg))
+			}
+		}
+	}
+	return text
 }
 
 clock :: proc(minute: int) -> string {

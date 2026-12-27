@@ -6,6 +6,14 @@ Hands :: enum {
 	Both,
 }
 
+// No-hangs are the light sessions, done often. Heavy hangs and max tests are
+// hard, and need days between them.
+Kind :: enum {
+	No_Hang,
+	Heavy,
+	Test,
+}
+
 // On a fixed hangboard your feet take weight off, so the load is a share of your
 // max. A portable board has a known weight attached to it.
 Equipment :: enum {
@@ -21,6 +29,8 @@ Settings :: struct {
 	rest_s:          int,
 	minutes:         int,
 	load_percent:    int, // only for Hangboard
+	heavy_percent:   int, // share of your max in a heavy session
+	bodyweight_kg:   f64, // 0 means "not set yet"
 	sound:           bool,
 	voice:           bool,
 	// Play cues even when the phone's silent switch is on.
@@ -43,6 +53,7 @@ default_settings :: proc "contextless" () -> Settings {
 		rest_s          = 50,
 		minutes         = 10,
 		load_percent    = 40,
+		heavy_percent   = 85,
 		sound           = true,
 		voice           = true,
 		override_silent = true,

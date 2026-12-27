@@ -294,8 +294,9 @@ def unreadable_data_is_kept(new):
 
 
 def double_tap_deletes_one_and_undo_brings_all_back(new):
-    app = new(data([log(1440 * n) for n in range(5, 0, -1)]))
-    before = app.saved()["logs"]
+    logs = [log(1440 * n) for n in range(5, 0, -1)]
+    logs[3]["loads"] = [dict(style="Half_Crimp", edge_mm=17, kg=12.5, holds=20)]
+    app = new(data(logs))
     button = app.page.locator(".logs button").nth(1)
     button.scroll_into_view_if_needed()
     button.dblclick(no_wait_after=True)
@@ -305,7 +306,9 @@ def double_tap_deletes_one_and_undo_brings_all_back(new):
     assert len(app.saved()["logs"]) == 3 and "2 sessions deleted" in app.text()
     app.run(1)
     app.tap("Undo")
-    assert app.saved()["logs"] == before
+    back = app.saved()["logs"]
+    # Saving adds the fields that older data does not have.
+    assert [{key: b[key] for key in l} for b, l in zip(back, logs, strict=True)] == logs, back
 
 
 def speaker_is_given_back(new):
@@ -330,6 +333,233 @@ def redone_and_skipped_hold_does_not_count(new):
     app.tap("Pause")
     app.tap("End session")
     assert app.saved()["logs"] == [] and app.page.get_attribute("html", "data-screen") == "home"
+
+
+def strong(equipment="Hangboard", limit=80, bodyweight_kg=70, logs=(), **settings):
+    """Someone who knows their max on a 20 mm half crimp: both hands on a hangboard, else per hand."""
+    saved = data(logs, equipment=equipment, bodyweight_kg=bodyweight_kg, **settings)
+    saved["grips"][0].update(edge_mm=20, **{"max_both_kg" if equipment == "Hangboard" or settings.get("hands") == "Both" else "max_one_kg": limit})
+    return saved
+
+
+def test_log(days_ago, kg, held=4, tries=5, **fields):
+    entry = log(1440 * days_ago, held)
+    entry.update(kind="Test", planned=tries, equipment="Hangboard", hands="Both", bodyweight_kg=70, feel="Unrated",
+                 loads=[dict(style="Half_Crimp", edge_mm=20, kg=kg, holds=held)], **fields)
+    return entry
+
+
+def words(app):
+    return app.text().replace("\xa0", " ")
+
+
+def try_once(app, held, seconds=17.2):
+    """Runs one try to its end and answers."""
+    app.page.click(".start")
+    app.run(seconds)
+    assert "Did you hold it?" in app.text(), app.text()
+    app.tap("Yes" if held else "No")
+
+
+def max_test_from_nothing_on_a_hangboard(new):
+    app = new(data())
+    app.page.get_by_role("button", name="Test your max").click()
+    assert "Enter your bodyweight to start" in app.text() and app.page.locator(".start").count() == 0
+    app.page.get_by_label("Your weight").fill("70,5")
+    app.page.keyboard.press("Enter")
+    app.page.wait_for_selector(".start")
+    assert "First try: Bodyweight only" in words(app), words(app)
+    app.page.click(".start")
+    assert "Try 1 of up to 8" in app.text() and "Bodyweight only" in app.grip() and "Both hands" in app.grip(), app.text()
+    assert app.said() == ["Get ready. Both hands, Half crimp, bodyweight only."], app.said()
+    assert app.heard("say")[0]["tap"]
+    app.run(17.2)
+    app.tap("Yes")
+    assert "Next try" in app.text() and "Add 5 kg" in words(app), words(app)
+    try_once(app, False)
+    assert "Add 2.5 kg" in words(app) and "Finish with 70.5 kg" in words(app), words(app)
+    try_once(app, True)
+    try_once(app, False)
+    try_once(app, True)  # 73.5 held and 74 not: nothing left to find out
+    kept = app.saved()
+    assert kept["logs"][0]["kind"] == "Test" and kept["test"]["started"] == 0, kept
+    assert kept["logs"][0]["loads"][0]["kg"] == 73.5 and kept["grips"][0]["max_both_kg"] == 73.5, kept
+    assert "Your max" in app.text() and "73.5 kg" in words(app) and "104% of your bodyweight" in app.text(), words(app)
+
+
+def test_rest_counts_down_and_calls_out(new):
+    app = new(strong())
+    app.page.get_by_role("button", name="Test your max").click()
+    app.page.click(".start")
+    assert "Take off 10 kg" in app.grip(), app.grip()
+    app.run(17.2)
+    app.tap("Yes")
+    app.run(30)
+    left = app.page.inner_text("#rest")
+    assert left in ("1:29", "1:30", "1:31"), left
+    assert "Rest is over." not in app.said()
+    app.run(95)
+    assert "Ready" in app.text() and app.said()[-1] == "Rest is over.", (app.text(), app.said())
+    assert app.page.locator(".start.soft").count() == 0
+
+
+def test_survives_closing_the_app(new):
+    app = new(strong())
+    app.page.get_by_role("button", name="Test your max").click()
+    try_once(app, True)
+    app.page.click(".start")
+    app.run(5)
+    app.hide()
+    app.page.reload()
+    app.page.wait_for_selector(".start")
+    assert "You held 60 kg" in words(app) and "Next try" in app.text(), words(app)
+    # Left for hours, it goes into the history, and the higher max stays.
+    app.page.clock.fast_forward(3 * 3600 * 1000)
+    app.page.reload()
+    app.page.wait_for_selector(".pair")
+    kept = app.saved()
+    assert len(kept["logs"]) == 1 and kept["logs"][0]["minute"] == 12 * 60 and kept["test"]["started"] == 0, kept["logs"]
+    assert kept["grips"][0]["max_both_kg"] == 80
+
+
+def stopping_a_test_early_keeps_the_max(new):
+    app = new(strong())
+    app.page.get_by_role("button", name="Test your max").click()
+    try_once(app, True)
+    app.page.get_by_role("button", name="Finish with").click()
+    assert "your max stays at 80 kg" in words(app), words(app)
+    assert app.saved()["grips"][0]["max_both_kg"] == 80
+
+
+def test_with_nothing_held_leaves_no_trace(new):
+    app = new(strong())
+    app.page.get_by_role("button", name="Test your max").click()
+    try_once(app, False)
+    assert "That was too heavy" in app.text() and "Take off 15 kg" in words(app), words(app)
+    app.tap("Stop the test")
+    kept = app.saved()
+    assert kept["logs"] == [] and kept["test"]["started"] == 0 and app.page.get_attribute("html", "data-screen") == "home"
+
+
+def test_with_weights_works_one_hand_at_a_time(new):
+    app = new(strong("Weights", 40))
+    app.page.get_by_role("button", name="Test your max").click()
+    app.page.click(".start")
+    assert "30 kg" in app.grip() and "Left hand" in app.grip()
+    app.run(20)
+    assert "Right hand" in app.grip()
+    app.run(14.2)
+    assert "with each hand" in app.text(), app.text()
+    app.tap("Yes")
+    try_once(app, False, 34.2)
+    app.page.get_by_label("Weight for this try").fill("31,5")
+    app.page.keyboard.press("Enter")
+    app.page.wait_for_timeout(100)
+    try_once(app, True, 34.2)
+    app.page.get_by_role("button", name="Finish with").click()
+    assert app.saved()["grips"][0]["max_one_kg"] == 31.5, app.saved()["grips"][0]
+    app.tap("Use this")
+    assert app.saved()["grips"][0]["weight_one_kg"] == 12.5 and "In use" in app.text(), app.saved()["grips"][0]
+
+
+def next_try_stays_within_reach(new):
+    app = new(strong())
+    app.page.get_by_role("button", name="Test your max").click()
+    try_once(app, True)  # 60 kg, that is 10 kg off
+    for typed, kept in (("90", 65), ("-40", 60.5)):
+        app.page.get_by_label("Added weight").fill(typed)
+        app.page.keyboard.press("Enter")
+        app.page.wait_for_timeout(100)
+        assert app.saved()["test"]["kg"] == kept, (typed, app.saved()["test"])
+
+
+def heavy_session_from_start_to_history(new):
+    app = new(strong())
+    app.page.get_by_role("button", name="Heavy hangs").click()
+    assert "Take off 2 kg" in words(app) and "85% of your max of 80 kg" in words(app), words(app)
+    app.tap("90%")
+    assert "Add 2 kg" in words(app), words(app)
+    app.page.click(".start")
+    assert "Round 1 of 6" in app.text() and "Add 2 kg" in app.grip(), app.text()
+    app.run(25)
+    assert app.page.inner_text("#count") in ("115", "116"), app.page.inner_text("#count")
+    box = app.page.locator("#count").evaluate("el => { const r = document.createRange(); r.selectNodeContents(el); return [r.getBoundingClientRect().left, r.getBoundingClientRect().right]; }")
+    assert box[0] >= 0 and box[1] <= 390, box
+    app.run(106)
+    assert app.said()[-1] == "10 seconds.", app.said()
+    app.run(560)
+    assert "6 of 6 holds" in app.text() and "two days" in app.text(), app.text()
+    app.tap("I could do more")
+    assert "Go up to 95% next time" in app.text(), app.text()
+    entry = app.saved()["logs"][0]
+    assert entry["kind"] == "Heavy" and entry["loads"][0]["kg"] == 72 and entry["bodyweight_kg"] == 70, entry
+    app.page.click(".start")
+    assert "Heavy: 6 of 6 holds at 72 kg, could do more" in words(app), words(app)
+    assert "Ready 28 Dec at 12:11" in words(app), words(app)
+    app.page.get_by_role("button", name="Heavy hangs").click()
+    assert "Start anyway" in app.text() and "still recovering" in app.text()
+
+
+def interrupted_heavy_session_resumes(new):
+    app = new(strong())
+    app.page.get_by_role("button", name="Heavy hangs").click()
+    app.page.click(".start")
+    app.run(30)
+    app.hide()
+    app.page.reload()
+    app.page.wait_for_selector(".run")
+    assert "Round 2 of 6" in app.text() and "Take off 2 kg" in app.grip(), app.text()
+    app.tap("End session")
+    assert app.saved()["logs"][0]["kind"] == "Heavy" and app.saved()["logs"][0]["holds"] == 1
+
+
+def heavy_hangs_wait_until_the_fingers_are_ready(new):
+    app = new(strong(limit=60))
+    app.page.get_by_role("button", name="Heavy hangs").click()
+    assert "Not yet" in app.text() and "You are at 85%" in app.text() and app.page.locator(".start").count() == 0, app.text()
+    app = new(strong(bodyweight_kg=0))
+    app.page.get_by_role("button", name="Heavy hangs").click()
+    assert app.page.locator(".start").count() == 0
+    app.page.get_by_label("Your weight").fill("70")
+    app.page.keyboard.press("Enter")
+    app.page.wait_for_selector(".start")
+
+
+def deleting_tests_and_undo_move_the_max(new):
+    app = new(strong(logs=[test_log(60, 75, max_before=70), test_log(3, 80, max_before=75)]))
+    limit = lambda: app.saved()["grips"][0]["max_both_kg"]
+    app.page.locator(".logs button").nth(1).click()  # the older one, which the max did not come from
+    assert limit() == 80, limit()
+    app.run(1)
+    app.tap("Undo")
+    assert limit() == 80 and len(app.saved()["logs"]) == 2, limit()
+    for left in (75, 70):
+        app.run(1)
+        app.page.locator(".logs button").first.click()
+        assert limit() == left, (left, limit())
+    app.run(1)
+    app.tap("Undo")
+    assert limit() == 80 and [l["max_before"] for l in app.saved()["logs"]] == [70, 75], app.saved()["logs"]
+
+
+def progress_shows_from_the_second_test(new):
+    app = new(strong(logs=[test_log(60, 75)]))
+    assert app.page.locator(".line").count() == 0 and "114% of your bodyweight" in app.text(), app.text()
+    app = new(strong(logs=[test_log(60, 75), test_log(30, 70, 2, 2), test_log(20, 77.5), test_log(3, 80)]))
+    assert app.page.locator(".line i").count() == 3 and "80 kg" in app.page.inner_text(".line + .ends"), app.text()
+    assert "Max test: 77.5 kg, Half crimp, 20 mm" in app.text(), app.text()
+
+
+def no_hangs_remember_their_weights(new):
+    saved = data(equipment="Weights")
+    saved["grips"][0]["weight_one_kg"] = 12.5
+    app = new(saved)
+    app.page.click(".start")
+    app.run(130)
+    entry = app.saved()["logs"][0]
+    assert [(l["style"], l["kg"], l["holds"]) for l in entry["loads"]] == [("Half_Crimp", 12.5, 4), ("Full_Crimp", 0, 4)], entry
+    app.page.click(".start")
+    assert "Half crimp, 17 mm: 12.5 kg" in words(app), words(app)
 
 
 TESTS = [t for t in list(globals().values()) if callable(t) and getattr(t, "__code__", None) and t.__code__.co_varnames[:1] == ("new",)]

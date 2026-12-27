@@ -1,6 +1,7 @@
 #+build !js
 package training
 
+import "core:fmt"
 import "core:strings"
 import "core:testing"
 
@@ -13,6 +14,18 @@ run_to_end :: proc(s: ^Session, step: f64, events: ^[dynamic]Event) -> (seconds:
 		session_tick(s, now, events)
 	}
 	return now - begin
+}
+
+@(private = "file")
+same_log :: proc(t: ^testing.T, a, b: Log, loc := #caller_location) {
+	testing.expect_value(t, len(a.loads), len(b.loads), loc)
+	for load, i in a.loads {
+		testing.expect_value(t, load, b.loads[i], loc)
+	}
+	a, b := a, b
+	a.loads, b.loads = nil, nil
+	// Structs that hold a list cannot be compared directly.
+	testing.expect_value(t, fmt.tprint(a), fmt.tprint(b), loc)
 }
 
 @(test)
@@ -169,7 +182,8 @@ store_round_trips_and_rejects_rubbish :: proc(t: ^testing.T) {
 	a.settings.voice = false
 	a.grips[2].max_one_kg = 43
 	a.grips[2].max_both_kg = 81
-	append(&a.logs, Log{started = 1798300000.25, ended = 1798300590.5, day = 20813, minute = 1075, holds = 19, planned = 20, feel = .Too_Hard})
+	append(&a.logs, Log{kind = .Heavy, started = 1798300000.25, ended = 1798300590.5, day = 20813, minute = 1075, holds = 19, planned = 20, feel = .Too_Hard, equipment = .Weights, hands = .Both, bodyweight_kg = 71.5})
+	append(&a.logs[0].loads, Load{style = .Open_Hand, edge_mm = 20, kg = 42.5, holds = 12}, Load{style = .Pinch, edge_mm = 60, holds = 7})
 	data, ok := encode_store(a); defer delete(data)
 	testing.expect(t, ok)
 
@@ -178,7 +192,8 @@ store_round_trips_and_rejects_rubbish :: proc(t: ^testing.T) {
 	testing.expect_value(t, b.settings, a.settings)
 	testing.expect_value(t, len(b.grips), 3)
 	testing.expect_value(t, b.grips[2], a.grips[2])
-	testing.expect_value(t, b.logs[0], a.logs[0])
+	testing.expect_value(t, len(b.logs), 1)
+	same_log(t, b.logs[0], a.logs[0])
 
 	for bad in ([]string{"", "nonsense", "{", "[]", `{"version":99}`, `{"version":1,"grips":`}) {
 		_, fine := decode_store(transmute([]byte)bad)
@@ -209,7 +224,7 @@ interrupted_session_comes_back_paused :: proc(t: ^testing.T) {
 	}
 	index, elapsed, done := s.index, s.elapsed, holds_done(&s)
 	testing.expect(t, done > 0)
-	save_session(&store, &s, 1000, now)
+	save_session(&store, &s, .No_Hang, 1000, now)
 
 	back: Session
 	defer session_destroy(&back)
@@ -264,7 +279,7 @@ first_version_data_still_loads :: proc(t: ^testing.T) {
 		both := hands == "Both"
 		testing.expect_value(t, s.grips[0].max_both_kg, 90 if both else 0)
 		testing.expect_value(t, s.grips[0].max_one_kg, 0 if both else 90)
-		log, some := unfinished_log(&s)
+		log, some := unfinished_log(&s); defer delete_log(log)
 		testing.expect(t, some)
 		testing.expect_value(t, log.ended, 5000)
 		testing.expect_value(t, log.holds, 1)
@@ -308,7 +323,7 @@ unfinished_session_is_logged_at_its_last_hold :: proc(t: ^testing.T) {
 	events: [dynamic]Event
 	defer delete(events)
 	session_start(&s, build_plan(store.settings, store.grips[:]), 1000)
-	save_session(&store, &s, 1000, 1005)
+	save_session(&store, &s, .No_Hang, 1000, 1005)
 	_, too_early := unfinished_log(&store)
 	testing.expect(t, !too_early)
 
@@ -316,8 +331,8 @@ unfinished_session_is_logged_at_its_last_hold :: proc(t: ^testing.T) {
 	for now := 1000.5; now <= 1055; now += 0.5 {
 		session_tick(&s, now, &events)
 	}
-	save_session(&store, &s, 1000, 40000)
-	log, ok := unfinished_log(&store)
+	save_session(&store, &s, .No_Hang, 1000, 40000)
+	log, ok := unfinished_log(&store); defer delete_log(log)
 	testing.expect(t, ok)
 	testing.expect_value(t, log.ended, 1050)
 	testing.expect_value(t, log.holds, 2)

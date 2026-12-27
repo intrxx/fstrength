@@ -18,18 +18,20 @@ Grip :: struct {
 	// Edge depth in millimetres (block width for a pinch). 0 means "not measured".
 	edge_mm:        int,
 	// The most you can hold on this grip, with one hand and with both. They are
-	// kept apart because one is about half the other. 0 means "unknown, go by
-	// feel".
-	max_one_kg:     int,
-	max_both_kg:    int,
+	// kept apart because one is about half the other. On a hangboard your own
+	// weight counts too. 0 means "unknown, go by feel".
+	max_one_kg:     f64,
+	max_both_kg:    f64,
 	// The weight you attach when training with weights, kept apart the same way.
 	// 0 means "not set yet".
 	weight_one_kg:  f64,
 	weight_both_kg: f64,
 	enabled:        bool,
+	// The one picked for heavy hangs and max tests.
+	strong:         bool,
 
 	// Only read, from data saved before the two were kept apart.
-	max_kg:         int,
+	max_kg:         f64,
 }
 
 EDGE_MM_MAX :: 120
@@ -85,7 +87,7 @@ target_kg :: proc(grip: Grip, hands: Hands, load_percent: int) -> (kg: f64, ok: 
 	if limit <= 0 {
 		return 0, false
 	}
-	return f64(limit) * f64(load_percent) / 100, true
+	return limit * f64(load_percent) / 100, true
 }
 
 weight_kg :: proc(grip: Grip, hands: Hands) -> f64 {
@@ -100,11 +102,11 @@ set_weight_kg :: proc(grip: ^Grip, hands: Hands, kg: f64) {
 	}
 }
 
-max_kg :: proc(grip: Grip, hands: Hands) -> int {
+max_kg :: proc(grip: Grip, hands: Hands) -> f64 {
 	return grip.max_both_kg if hands == .Both else grip.max_one_kg
 }
 
-set_max_kg :: proc(grip: ^Grip, hands: Hands, kg: int) {
+set_max_kg :: proc(grip: ^Grip, hands: Hands, kg: f64) {
 	if hands == .Both {
 		grip.max_both_kg = kg
 	} else {
