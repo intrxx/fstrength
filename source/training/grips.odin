@@ -81,6 +81,33 @@ default_grips :: proc(allocator := context.allocator) -> [dynamic]Grip {
 	return grips
 }
 
+// Moves one grip to another place in the rotation. The grip for heavy hangs can
+// depend on the order; it stays the same one.
+move_grip :: proc(grips: []Grip, from, to: int) {
+	strong, ok := strong_grip(grips)
+	step := 1 if to > from else -1
+	for i := from; i != to; i += step {
+		grips[i], grips[i + step] = grips[i + step], grips[i]
+	}
+	strong = place_after_move(strong, from, to)
+	if now, _ := strong_grip(grips); ok && now != strong {
+		pick_strong_grip(grips, strong)
+	}
+}
+
+// Where the entry at a place ends up when another one, or itself, is moved.
+place_after_move :: proc(place, from, to: int) -> int {
+	switch {
+	case place == from:
+		return to
+	case place > from && place <= to:
+		return place - 1
+	case place < from && place >= to:
+		return place + 1
+	}
+	return place
+}
+
 // Load to put on a grip, in kg. ok is false when the maximum is unknown.
 target_kg :: proc(grip: Grip, hands: Hands, load_percent: int) -> (kg: f64, ok: bool) {
 	limit := max_kg(grip, hands)

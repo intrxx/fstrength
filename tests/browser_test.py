@@ -225,6 +225,109 @@ def weights_mode_uses_kilos(new):
     assert app.said()[:3] == ["Get ready. Left hand, Half crimp, 12.5 kilos.", "Right hand", "Left hand, Full crimp, 10.5 kilos."], app.said()
 
 
+def three_grips():
+    saved = data()
+    saved["grips"].append({**saved["grips"][0], "style": "Pinch"})
+    return saved
+
+
+def order(app):
+    """The grips as saved and as shown, which should agree."""
+    saved = [g["style"].replace("_", " ").capitalize() for g in app.saved()["grips"]]
+    shown = app.page.locator(".name b").all_inner_texts()
+    assert saved == shown, (saved, shown)
+    return [name.split()[0] for name in shown]
+
+
+def middle(locator):
+    box = locator.bounding_box()
+    return box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+
+
+def dragging_reorders_grips(new):
+    app = new(three_grips())
+    app.tap("Setup")
+    mouse, handles, rows = app.page.mouse, app.page.locator(".handle"), app.page.locator(".row")
+    app.page.click(".name >> nth=0")
+    app.page.get_by_label("Your max, one hand").fill("45")  # not confirmed: it must survive the drag
+
+    x, y = middle(handles.nth(0))
+    mouse.move(x, y)
+    mouse.down()
+    assert app.page.locator(".editor").is_hidden()
+    mouse.move(x, y + 30)
+    mouse.move(x, middle(rows.nth(2))[1] + 10, steps=5)
+    assert app.saved()["grips"][0]["style"] == "Half_Crimp"
+    mouse.up()
+    assert order(app) == ["Full", "Pinch", "Half"], order(app)
+    assert app.saved()["grips"][2]["max_one_kg"] == 45, app.saved()["grips"]
+    assert app.page.locator(".edit li").nth(2).locator(".editor").is_visible()
+
+    x, y = middle(handles.nth(1))
+    mouse.move(x, y)
+    mouse.down()
+    mouse.move(x, y - 20)  # not far enough
+    mouse.up()
+    assert order(app) == ["Full", "Pinch", "Half"], order(app)
+    mouse.down()
+    mouse.move(x, 0, steps=5)  # beyond the list
+    mouse.up()
+    assert order(app) == ["Pinch", "Full", "Half"], order(app)
+    assert app.page.locator(".lifted").count() == 0
+
+    app.page.get_by_role("button", name="Done").click()
+    app.page.click(".start")
+    assert "Pinch" in app.grip(), app.grip()
+
+
+def dragging_by_touch_scrolls_a_long_list(new):
+    saved = data()
+    saved["grips"] = [{**saved["grips"][0], "edge_mm": mm} for mm in range(1, 13)]
+    app = new(saved)
+    app.tap("Setup")
+    depths = lambda: [g["edge_mm"] for g in app.saved()["grips"]]
+    touch = app.context.new_cdp_session(app.page)
+    send = lambda kind, *at: touch.send("Input.dispatchTouchEvent", dict(type=kind, touchPoints=[dict(x=at[0], y=at[1])] if at else []))
+
+    x, y = middle(app.page.locator(".handle").first)
+    send("touchStart", x, y)
+    for to in range(int(y), 780, 40):
+        send("touchMove", x, to)
+    send("touchMove", x, 780)
+    app.page.wait_for_function("document.querySelector('.edit').getBoundingClientRect().bottom < innerHeight - 70")
+    assert app.page.evaluate("scrollY") > 0
+    send("touchEnd")
+    assert depths() == [*range(2, 13), 1], depths()
+
+
+def arrow_keys_move_a_grip(new):
+    app = new(three_grips())
+    app.tap("Setup")
+    app.page.locator(".handle").nth(0).focus()
+    for key in ("ArrowUp", "ArrowDown", "ArrowDown", "ArrowDown"):
+        app.page.keyboard.press(key)
+    assert order(app) == ["Full", "Pinch", "Half"], order(app)
+    assert app.page.evaluate("document.activeElement.ariaLabel") == "Move Half crimp, 3 of 3"
+
+
+def drag_is_dropped_when_another_tab_changes_the_grips(new):
+    app = new(three_grips())
+    app.tap("Setup")
+    fewer = data()
+    x, y = middle(app.page.locator(".handle").nth(0))
+    app.page.mouse.move(x, y)
+    app.page.mouse.down()
+    app.page.mouse.move(x, y + 160, steps=5)
+    app.page.evaluate("text => localStorage.setItem('fstrength.v1', text)", json.dumps(fewer))
+    app.page.mouse.up()
+    assert order(app) == ["Half", "Full"], order(app)
+    app.page.mouse.move(x, y)
+    app.page.mouse.down()
+    app.page.mouse.move(x, y + 80, steps=5)
+    app.page.mouse.up()
+    assert order(app) == ["Full", "Half"], order(app)
+
+
 def equipment_switch_keeps_both_loads(new):
     saved = data(equipment="Weights")
     saved["grips"][0].update(max_one_kg=45, weight_one_kg=15)

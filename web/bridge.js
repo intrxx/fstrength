@@ -250,7 +250,103 @@
 	});
 	app.addEventListener("keydown", (event) => {
 		if (event.key === "Enter" && event.target.matches("input")) event.target.blur();
+		const by = { ArrowUp: -1, ArrowDown: 1 }[event.key];
+		if (by && event.target.matches("[data-m]")) {
+			event.preventDefault();
+			moveTo(event.target, +event.target.dataset.n + by);
+		}
 	});
+
+	// ---- Dragging
+	// A handle carries its action in data-m and drags the list item it is in.
+	// Meanwhile the other items only slide aside; on release Odin moves the
+	// entry and draws the list in its new order.
+	const EDGE = 80; // dragging this close to the screen's edge scrolls the page
+	let drag = null;
+
+	function moveTo(handle, to) {
+		odinApp?.on_action(+handle.dataset.m, +handle.dataset.n, to);
+		byId("move" + to)?.focus({ preventScroll: true });
+	}
+
+	function startDrag(handle, event) {
+		// Folding the item can hide the number being typed, so note it first. It
+		// waits for the release, like during any other press.
+		if (isDirty(document.activeElement)) typedInput = document.activeElement;
+		pressing = true;
+		const item = handle.closest("li");
+		const list = item.parentElement;
+		item.classList.add("lifted");
+		const items = [...list.children];
+		const from = items.indexOf(item);
+		const listTop = list.getBoundingClientRect().top;
+		const boxes = items.map((el) => {
+			const { top, height } = el.getBoundingClientRect();
+			return { top: top - listTop, height };
+		});
+		const y = event.clientY;
+		drag = { pointer: event.pointerId, handle, item, list, items, boxes, from, to: from, startY: y, y, grab: y - listTop - boxes[from].top };
+		handle.setPointerCapture(event.pointerId);
+		requestAnimationFrame(scrollAlong);
+	}
+
+	function placeDragged() {
+		const { list, items, boxes, from, y, grab } = drag;
+		const { top, height } = boxes[from];
+		const listBox = list.getBoundingClientRect();
+		const at = Math.max(0, Math.min(y - listBox.top - grab, listBox.height - height));
+		// It takes the place of every item whose middle it has covered.
+		const covered = (box, i) => {
+			const middle = box.top + box.height / 2;
+			return i < from ? at < middle : i > from ? at + height > middle : true;
+		};
+		const passed = boxes.map(covered);
+		const to = at < top ? passed.indexOf(true) : passed.lastIndexOf(true);
+		items.forEach((el, i) => {
+			const shift = i === from ? at - top : passed[i] ? Math.sign(from - i) * height : 0;
+			el.style.transform = shift ? `translateY(${shift}px)` : "";
+		});
+		drag.to = to;
+	}
+
+	function scrollAlong() {
+		if (!drag) return;
+		// A change in another tab can redraw the page in the middle of a drag.
+		if (!drag.handle.isConnected) return endDrag(false);
+		requestAnimationFrame(scrollAlong);
+		const { list, startY, y } = drag;
+		const { top, bottom } = list.getBoundingClientRect();
+		const low = innerHeight - EDGE;
+		const up = y < EDGE && y < startY - 8 && top < EDGE;
+		const down = y > low && y > startY + 8 && bottom > low;
+		if (!up && !down) return;
+		window.scrollBy(0, up ? -8 : 8);
+		placeDragged();
+	}
+
+	function endDrag(drop) {
+		const { handle, item, items, from, to } = drag;
+		const moved = drop && to !== from && handle.isConnected;
+		drag = null;
+		pressing = false;
+		item.classList.remove("lifted");
+		for (const el of items) el.style.transform = "";
+		commitTyped();
+		if (moved) moveTo(handle, to);
+	}
+
+	app.addEventListener("pointerdown", (event) => {
+		const handle = event.target.closest("[data-m]");
+		if (handle && !drag && event.isPrimary && event.button === 0) startDrag(handle, event);
+	});
+	window.addEventListener("pointermove", (event) => {
+		if (event.pointerId !== drag?.pointer) return;
+		drag.y = event.clientY;
+		placeDragged();
+	});
+	window.addEventListener("pointerup", (event) => { if (event.pointerId === drag?.pointer) endDrag(true); });
+	window.addEventListener("pointercancel", (event) => { if (event.pointerId === drag?.pointer) endDrag(false); });
+
 	document.addEventListener("visibilitychange", () => {
 		if (document.hidden) {
 			commitTyped();

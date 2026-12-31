@@ -37,6 +37,7 @@ Action :: enum i32 {
 	Toggle_Grip,
 	Add_Grip,
 	Remove_Grip,
+	Move_Grip,
 	Set_Style,
 	Set_Edge,
 	Set_Max,
@@ -250,7 +251,7 @@ act :: proc(action: Action, arg: int, amount: f64) {
 	if sync_store() {
 		// These name an entry by its place, which may have moved.
 		#partial switch action {
-		case .Delete_Log, .Open_Grip, .Toggle_Grip, .Remove_Grip, .Set_Style, .Set_Edge, .Set_Max, .Set_Strong_Max, .Set_Weight, .Set_Strong_Grip:
+		case .Delete_Log, .Open_Grip, .Toggle_Grip, .Remove_Grip, .Move_Grip, .Set_Style, .Set_Edge, .Set_Max, .Set_Strong_Max, .Set_Weight, .Set_Strong_Grip:
 			render()
 			return
 		}
@@ -260,7 +261,7 @@ act :: proc(action: Action, arg: int, amount: f64) {
 
 	// Grip buttons can outlive their grip by one tap; ignore those.
 	#partial switch action {
-	case .Open_Grip, .Toggle_Grip, .Remove_Grip, .Set_Style, .Set_Edge, .Set_Max, .Set_Strong_Max, .Set_Weight, .Set_Strong_Grip:
+	case .Open_Grip, .Toggle_Grip, .Remove_Grip, .Move_Grip, .Set_Style, .Set_Edge, .Set_Max, .Set_Strong_Max, .Set_Weight, .Set_Strong_Grip:
 		if arg < 0 || arg >= len(grips) {
 			return
 		}
@@ -379,6 +380,12 @@ act :: proc(action: Action, arg: int, amount: f64) {
 	case .Remove_Grip:
 		ordered_remove(grips, arg)
 		app.open_grip = -1
+	case .Move_Grip:
+		if value < 0 || value >= len(grips) || value == arg {
+			return
+		}
+		tr.move_grip(grips[:], arg, value)
+		app.open_grip = tr.place_after_move(app.open_grip, arg, value)
 	case .Set_Style:
 		if value >= 0 && value < len(tr.Style) {
 			grips[arg].style = tr.Style(value)

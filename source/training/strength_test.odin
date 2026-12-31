@@ -115,6 +115,37 @@ only_safe_grips_are_loaded_heavily :: proc(t: ^testing.T) {
 }
 
 @(test)
+moving_a_grip_keeps_the_heavy_one :: proc(t: ^testing.T) {
+	A :: Grip{style = .Half_Crimp, enabled = true}
+	B :: Grip{style = .Pinch, enabled = true}
+	C :: Grip{style = .Open_Hand, enabled = true}
+
+	down := []Grip{A, B, C}
+	move_grip(down, 0, 1)
+	testing.expect_value(t, down[0], B)
+	testing.expect_value(t, down[1], A) // still the first that will do, so not picked
+	testing.expect_value(t, down[2], C)
+
+	up := []Grip{A, B, C}
+	move_grip(up, 2, 0)
+	testing.expect_value(t, up[0], C)
+	testing.expect_value(t, up[1].style, A.style)
+	testing.expect_value(t, up[2], B)
+	at, _ := strong_grip(up)
+	testing.expect_value(t, at, 1)
+
+	pick_strong_grip(up, 0)
+	move_grip(up, 0, 2)
+	at, _ = strong_grip(up)
+	testing.expect_value(t, at, 2)
+
+	none := []Grip{B, {style = .Sloper}}
+	move_grip(none, 0, 1)
+	testing.expect_value(t, none[1], B)
+	testing.expect(t, !none[0].strong && !none[1].strong)
+}
+
+@(test)
 bodyweight_on_20_mm_opens_heavy_hangs :: proc(t: ^testing.T) {
 	testing.expect_value(t, heavy_readiness({{style = .Half_Crimp, edge_mm = 20, max_both_kg = 70}}, 70), 1)
 	testing.expect_value(t, heavy_readiness({{style = .Half_Crimp, edge_mm = 17, max_one_kg = 35}}, 70), 1)

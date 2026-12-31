@@ -293,10 +293,16 @@ view_setup :: proc() {
 	s := app.store.settings
 	put(`<header><h1>Setup</h1>%s</header>`, button(.Go_Home, "Done", "quiet"))
 
-	put(`<section><h2>Grips</h2><p>Each round moves on to the next grip that is turned on.</p><ul class="edit">`)
+	count := len(app.store.grips)
+	put(`<section><h2>Grips</h2><p>Each round moves on to the next grip that is turned on.%s</p><ul class="edit">`, " Drag the dots to change the order." if count > 1 else "")
 	for g, i in app.store.grips {
 		open := app.open_grip == i
-		put(`<li><div class="row"><button class="name" data-a="%d" data-n="%d" aria-expanded="%v">`, int(Action.Open_Grip), i, open)
+		put(`<li><div class="row">`)
+		if count > 1 {
+			put(`<button class="handle" id="move%d" data-m="%d" data-n="%d" aria-label="Move %s, %d of %d">`, i, int(Action.Move_Grip), i, tr.style_names[g.style], i + 1, count)
+			put(`<svg viewBox="0 0 10 18" aria-hidden="true"><path d="M2 2h.01M8 2h.01M2 9h.01M8 9h.01M2 16h.01M8 16h.01"/></svg></button>`)
+		}
+		put(`<button class="name" data-a="%d" data-n="%d" aria-expanded="%v">`, int(Action.Open_Grip), i, open)
 		draw_grip(g.style, false)
 		put(`<span><b>%s</b><small>%s</small></span></button>`, tr.style_names[g.style], grip_detail(g, s))
 		toggle(.Toggle_Grip, i, g.enabled, tr.style_names[g.style])
@@ -307,7 +313,7 @@ view_setup :: proc() {
 		put(`</li>`)
 	}
 	put(`</ul>`)
-	if len(app.store.grips) < tr.MAX_GRIPS {
+	if count < tr.MAX_GRIPS {
 		put(`%s`, button(.Add_Grip, "Add a grip", "wide"))
 	}
 	put(`</section>`)

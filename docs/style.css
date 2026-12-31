@@ -133,6 +133,13 @@ summary{padding:14px 0;color:var(--wood);cursor:pointer}
 .name{flex:1;display:flex;align-items:center;gap:14px;text-align:left;background:none;padding:12px 0}
 .name .pose{width:60px;height:50px}
 .name b{display:block}
+.handle{flex:none;width:44px;margin:0 -12px 0 -14px;padding:0;background:none;cursor:grab;touch-action:none}
+.handle svg{display:block;width:10px;height:18px;margin:auto;stroke:var(--soft);stroke-width:4;stroke-linecap:round}
+/* The grip being dragged, folded so that it fits between the others. */
+.lifted{position:relative;z-index:1;margin-inline:-12px;padding-inline:12px;background:var(--raise);border-radius:12px;box-shadow:0 8px 24px #0006}
+.lifted .handle{cursor:grabbing}
+.lifted .editor{display:none}
+@media(prefers-reduced-motion:no-preference){.edit:has(.lifted) li:not(.lifted){transition:transform .15s}}
 .editor{padding:4px 0 18px}
 .styles{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px}
 .styles button{min-height:44px;padding:8px 14px}
